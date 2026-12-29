@@ -153,6 +153,10 @@ func (c *collector) collectUplink(ch chan<- prometheus.Metric, ap apState) {
 		neighbors := map[[4]string]bool{}
 		for _, neighbor := range t.LLDPNeighbors {
 			port := strings.ToLower(neighbor.Port)
+			if port == "" {
+				// 0.12 and 0.14 omit 56.21 (AP_Port_name); assume single-uplink eth0, matching LLDP_pwr above.
+				port = "eth0"
+			}
 			if !portPattern.MatchString(port) || len(neighbors) >= maxNeighborsPerAP {
 				continue
 			}
