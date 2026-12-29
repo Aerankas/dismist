@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nicko170/dismist/internal/compile/effective"
+	"github.com/nicko170/dismist/internal/options/firmware"
 	"github.com/nicko170/dismist/internal/telemetry"
 )
 
@@ -175,8 +176,12 @@ func (s *Server) runVerification(generation uint64) {
 	v.pending = nil
 	stats := s.snapshotLocked()
 	connected := s.status.Connected
+	fw := s.status.Firmware
+	if fw == "" {
+		fw = stats.Firmware
+	}
 	s.mu.Unlock()
-	result := verifyConfig(pending, stats, connected, s.localFiles, now)
+	result := verifyConfig(pending, stats, connected, fw, s.localFiles, now)
 	s.counters.verifications.Add(1)
 	if !result.OK {
 		s.counters.verifyMismatches.Add(1)
@@ -233,8 +238,9 @@ type normalisedConfig struct {
 func isDFS(channel int) bool { return channel >= 52 && channel <= 144 }
 
 // verifyConfig is the verification itself (design §5.9).
-func verifyConfig(pending pendingVerification, stats TelemetrySnapshot, connected bool, localFiles string, now time.Time) Verification {
+func verifyConfig(pending pendingVerification, stats TelemetrySnapshot, connected bool, fw, localFiles string, now time.Time) Verification {
 	delivery := pending.delivery
+	offset := firmware.VAPIndexOffset(fw)
 	result := Verification{At: now, Revision: delivery.Revision, Timestamp: delivery.Timestamp, Unchanged: pending.unchanged}
 	fail := func(format string, args ...any) {
 		result.Mismatches = append(result.Mismatches, fmt.Sprintf(format, args...))
@@ -340,8 +346,13 @@ func verifyConfig(pending pendingVerification, stats TelemetrySnapshot, connecte
 			}
 			for _, bandConfig := range wlan.BandConfigs {
 				if bandConfig.Band == band && bandConfig.BSSIDIndex > 0 {
-					if index := telemetry.VAPIndex(vap.Interface); index != bandConfig.BSSIDIndex {
-						fail("WLAN %q on %s GHz runs as %s, expected BSSID index %d", wlan.SSID, band, vap.Interface, bandConfig.BSSIDIndex)
+					expected := bandConfig.BSSIDIndex + offset
+					if index := telemetry.VAPIndex(vap.Interface); index != expected {
+						if offset == 0 {
+							fail("WLAN %q on %s GHz runs as %s, expected BSSID index %d", wlan.SSID, band, vap.Interface, bandConfig.BSSIDIndex)
+						} else {
+							fail("WLAN %q on %s GHz runs as %s, expected VAP index %d (BSSID index %d + %d for %s)", wlan.SSID, band, vap.Interface, expected, bandConfig.BSSIDIndex, offset, fw)
+						}
 					}
 				}
 			}

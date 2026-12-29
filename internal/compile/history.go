@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nicko170/dismist/internal/model"
+	"github.com/nicko170/dismist/internal/options/firmware"
 	"github.com/nicko170/dismist/internal/rfplan"
 )
 
@@ -410,16 +411,20 @@ func Restore(state *model.State, record model.ChangeRecord, key []byte, opts Res
 			}
 		}
 	}
+	siteMax := SiteMaxBSSIDIndex(*state, site.ID)
 	var recreated []model.Network
 	for _, previous := range record.Snapshot.Networks {
 		if present[previous.ID] {
 			continue
 		}
 		network := restoreNetwork(model.Network{ID: previous.ID, SiteID: site.ID}, previous, false, resolver)
-		if network.BSSIDIndex < 1 || used[network.BSSIDIndex] {
-			free := FreeBSSIDIndex(used)
+		if network.BSSIDIndex < 1 || network.BSSIDIndex > siteMax || used[network.BSSIDIndex] {
+			free := FreeBSSIDIndexMax(used, siteMax)
+			if free == 0 {
+				return result, fmt.Errorf("every BSSID index (1 to %d) of the site is in use", siteMax)
+			}
 			result.Warnings = append(result.Warnings, Warning{Code: "bssid_changed", Option: "wlan.bssid_index",
-				Message: fmt.Sprintf("BSSIDs for %s will change (index %d is taken; using %d)", network.SSID, network.BSSIDIndex, free)})
+				Message: fmt.Sprintf("BSSIDs for %s will change (index %d is unavailable; using %d)", network.SSID, network.BSSIDIndex, free)})
 			network.BSSIDIndex = free
 		}
 		used[network.BSSIDIndex] = true
@@ -533,10 +538,31 @@ func restoreNetwork(current, previous model.Network, exists bool, resolver *secr
 	return restored
 }
 
+// SiteMaxBSSIDIndex returns the lowest MaxBSSIDIndex across all APs in the
+// site (firmware.MaxBSSIDIndexDefault when no AP restricts it).
+func SiteMaxBSSIDIndex(state model.State, siteID string) int {
+	limit := firmware.MaxBSSIDIndexDefault
+	for _, ap := range state.APs {
+		if ap.SiteID != siteID {
+			continue
+		}
+		if maxIndex := firmware.MaxBSSIDIndex(ap.Firmware); maxIndex < limit {
+			limit = maxIndex
+		}
+	}
+	return limit
+}
+
 // FreeBSSIDIndex returns the lowest free BSSID index from 1 (design
 // §4.4), or 0 when all 15 are taken.
 func FreeBSSIDIndex(used map[int]bool) int {
-	for index := 1; index <= 15; index++ {
+	return FreeBSSIDIndexMax(used, firmware.MaxBSSIDIndexDefault)
+}
+
+// FreeBSSIDIndexMax returns the lowest free BSSID index in 1..maxIndex, or
+// 0 when none is available.
+func FreeBSSIDIndexMax(used map[int]bool, maxIndex int) int {
+	for index := 1; index <= maxIndex; index++ {
 		if !used[index] {
 			return index
 		}
@@ -548,6 +574,7 @@ func FreeBSSIDIndex(used map[int]bool) int {
 // lowest free index from 1; an OWE transition network also reserves the
 // next free index for its companion. Indexes are never renumbered.
 func AssignBSSIDIndex(state model.State, siteID string, oweTransition bool) (index, owe int, err error) {
+	maxIndex := SiteMaxBSSIDIndex(state, siteID)
 	used := map[int]bool{}
 	for _, network := range state.Networks {
 		if network.SiteID != siteID {
@@ -558,13 +585,13 @@ func AssignBSSIDIndex(state model.State, siteID string, oweTransition bool) (ind
 			used[network.OWEIndex] = true
 		}
 	}
-	index = FreeBSSIDIndex(used)
+	index = FreeBSSIDIndexMax(used, maxIndex)
 	if index == 0 {
-		return 0, 0, fmt.Errorf("every BSSID index (1 to 15) of the site is in use")
+		return 0, 0, fmt.Errorf("every BSSID index (1 to %d) of the site is in use", maxIndex)
 	}
 	if oweTransition {
 		used[index] = true
-		owe = FreeBSSIDIndex(used)
+		owe = FreeBSSIDIndexMax(used, maxIndex)
 		if owe == 0 {
 			return 0, 0, fmt.Errorf("an OWE transition WLAN needs two free BSSID indexes")
 		}

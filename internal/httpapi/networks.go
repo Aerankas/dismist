@@ -491,9 +491,10 @@ func (s *Server) createNetwork(writer http.ResponseWriter, request *http.Request
 		change: func(state *model.State, _ *model.Tx) error {
 			network := model.Network{ID: id, SiteID: siteID}
 			if typedOn {
+				maxIndex := compile.SiteMaxBSSIDIndex(*state, siteID)
 				index, owe := freeBSSIDIndexes(*state, siteID, edit.security() == "owe_transition")
 				if index == 0 {
-					return newError(http.StatusUnprocessableEntity, api.ErrorCodeFirmwareRule, "no free BSSID index: a site carries at most 15 WLANs per band")
+					return newError(http.StatusUnprocessableEntity, api.ErrorCodeFirmwareRule, fmt.Sprintf("no free BSSID index: a site carries at most %d WLANs per band", maxIndex))
 				}
 				edit.typed["bssid_index"] = index
 				if owe != 0 {
@@ -523,10 +524,11 @@ func (s *Server) createNetwork(writer http.ResponseWriter, request *http.Request
 	respondMutation(writer, http.StatusCreated, out, s.wlanView(s.apContext(out.state), *network, s.liftWLANs(out.state, siteID)))
 }
 
-// freeBSSIDIndexes returns the lowest free BSSID index from 1 to 15 in the
-// site (and the next for an OWE transition companion); 0 when none is
-// free (design §4.4 "BSSID index").
+// freeBSSIDIndexes returns the lowest free BSSID index from 1 to the
+// site's firmware limit (and the next for an OWE transition companion);
+// 0 when none is free (design §4.4 "BSSID index").
 func freeBSSIDIndexes(state model.State, siteID string, owe bool) (int, int) {
+	maxIndex := compile.SiteMaxBSSIDIndex(state, siteID)
 	used := map[int]bool{}
 	for _, network := range state.Networks {
 		if network.SiteID != siteID {
@@ -537,7 +539,7 @@ func freeBSSIDIndexes(state model.State, siteID string, owe bool) (int, int) {
 		used[record.OWEIndex] = true
 	}
 	var found []int
-	for index := 1; index <= 15 && len(found) < 2; index++ {
+	for index := 1; index <= maxIndex && len(found) < 2; index++ {
 		if !used[index] {
 			found = append(found, index)
 			if !owe {
