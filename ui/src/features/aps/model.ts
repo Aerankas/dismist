@@ -1,4 +1,4 @@
-import type { APDetail, APStatus, APView, PushEvent, RadioSummary } from '@/gen/api.gen'
+import type { APDetail, APStatus, APUplink, APView, PushEvent, RadioSummary } from '@/gen/api.gen'
 import { formatDuration } from '@/lib/format'
 import { parseTime } from '@/lib/time'
 
@@ -187,4 +187,76 @@ export function lastBoot(detail: Pick<APDetail, 'identity' | 'last_seen' | 'upti
 /** "Unknown until first connection" before an AP has said hello. */
 export function modelText(ap: Pick<APView, 'model' | 'connected_at' | 'last_seen'>): string {
   return ap.model || 'Unknown until first connection'
+}
+
+/**
+ * Splits inactive_vlans into VLANs confirmed tagged on the uplink switch port
+ * via LLDP with 0 clients (idle) versus warnings (clients affected, missing
+ * from LLDP, or unconfirmed). Prefers server-computed inactive_vlan_details
+ * when present so UI and controller always agree.
+ */
+export function classifyInactiveVLANs(uplink: Pick<APUplink, 'inactive_vlans' | 'lldp' | 'inactive_vlan_details'>): {
+  unconfirmed: number[]
+  clientsAffected: number[]
+  missingLLDP: number[]
+  lldpIdle: number[]
+  hasLLDPVLANs: boolean
+} {
+  if (uplink.inactive_vlan_details && uplink.inactive_vlan_details.length > 0) {
+    const unconfirmed: number[] = []
+    const clientsAffected: number[] = []
+    const missingLLDP: number[] = []
+    const lldpIdle: number[] = []
+    let hasLLDPVLANs = false
+    for (const item of [...uplink.inactive_vlan_details].sort((a, b) => a.vlan - b.vlan)) {
+      if (item.has_lldp_vlans) hasLLDPVLANs = true
+      switch (item.status) {
+        case 'idle_lldp':
+          lldpIdle.push(item.vlan)
+          break
+        case 'clients_affected':
+          clientsAffected.push(item.vlan)
+          break
+        case 'missing_lldp':
+          missingLLDP.push(item.vlan)
+          break
+        default:
+          unconfirmed.push(item.vlan)
+      }
+    }
+    return { unconfirmed, clientsAffected, missingLLDP, lldpIdle, hasLLDPVLANs }
+  }
+
+  const allLLDP = uplink.lldp ?? []
+  const uplinkLLDP = allLLDP.filter((n) => {
+    const port = (n.port ?? '').trim().toLowerCase()
+    return port === '' || port === 'eth0'
+  })
+  const scoped = uplinkLLDP.length > 0 ? uplinkLLDP : allLLDP
+  const advertised = new Set<number>()
+  for (const neighbor of scoped) {
+    if (neighbor.native_vlan >= 1 && neighbor.native_vlan <= 4094) {
+      advertised.add(neighbor.native_vlan)
+    }
+    for (const vlan of neighbor.vlans ?? []) {
+      if (vlan >= 1 && vlan <= 4094) {
+        advertised.add(vlan)
+      }
+    }
+  }
+  const hasLLDPVLANs = advertised.size > 0
+  const uniqueVLANs = [...new Set((uplink.inactive_vlans ?? []).filter((v) => v >= 1 && v <= 4094))].sort((a, b) => a - b)
+  const unconfirmed: number[] = []
+  const missingLLDP: number[] = []
+  const lldpIdle: number[] = []
+  for (const vlan of uniqueVLANs) {
+    if (hasLLDPVLANs && advertised.has(vlan)) {
+      lldpIdle.push(vlan)
+    } else if (hasLLDPVLANs) {
+      missingLLDP.push(vlan)
+    } else {
+      unconfirmed.push(vlan)
+    }
+  }
+  return { unconfirmed, clientsAffected: [], missingLLDP, lldpIdle, hasLLDPVLANs }
 }

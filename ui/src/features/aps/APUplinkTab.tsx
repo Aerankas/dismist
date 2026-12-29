@@ -5,22 +5,47 @@ import { RelativeTime } from '@/components/app/RelativeTime'
 import { formatDuration } from '@/lib/format'
 import { Card, Dash, Facts } from '@/features/overview/kit/Card'
 import { bitsText, speedText, watts } from './format'
+import { classifyInactiveVLANs } from './model'
 
 // AP detail Uplink tab (design §3.5): wired ports, the switch it is plugged
 // into (LLDP), PoE power, the management IP lease, inactive VLANs and the
 // controller link.
 
 export function APUplinkTab({ ap }: { ap: APDetail }) {
-  const { ports, lldp, power, inactive_vlans: inactive } = ap.uplink
+  const { ports, lldp, power } = ap.uplink
+  const { unconfirmed, clientsAffected, missingLLDP, lldpIdle } = classifyInactiveVLANs(ap.uplink)
   const ip = ap.ip
+  const hasWarnings = unconfirmed.length > 0 || clientsAffected.length > 0 || missingLLDP.length > 0
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
-      {inactive.length ? (
+      {hasWarnings ? (
         <div role="alert" className="grid gap-1 rounded-lg border border-status-warn/50 bg-status-warn/10 px-4 py-3 text-sm lg:col-span-2">
-          {inactive.map((vlan) => (
-            <p key={vlan}>
+          {missingLLDP.map((vlan) => (
+            <p key={`missing-${vlan}`}>
+              <span className="font-medium">VLAN {vlan} is not reaching this AP’s uplink.</span> Not listed in the switch port’s LLDP VLANs. Check the switch port’s tagged
+              VLANs.
+            </p>
+          ))}
+          {clientsAffected.map((vlan) => (
+            <p key={`clients-${vlan}`}>
+              <span className="font-medium">VLAN {vlan} is not active on this AP’s uplink while clients are connected.</span> The switch port advertises it via LLDP, so check
+              upstream routing or DHCP.
+            </p>
+          ))}
+          {unconfirmed.map((vlan) => (
+            <p key={`unconfirmed-${vlan}`}>
               <span className="font-medium">VLAN {vlan} is not reaching this AP’s uplink.</span> Clients on WLANs that use it cannot get an address. Check the switch port’s
               tagged VLANs.
+            </p>
+          ))}
+        </div>
+      ) : null}
+      {lldpIdle.length ? (
+        <div className="grid gap-1 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm lg:col-span-2">
+          {lldpIdle.map((vlan) => (
+            <p key={vlan} className="text-muted-foreground">
+              <span className="font-medium text-foreground">VLAN {vlan} is tagged on the switch port (LLDP) with no recent traffic.</span>{' '}
+              The AP marks a VLAN inactive when no wired broadcast or client traffic arrives on it.
             </p>
           ))}
         </div>

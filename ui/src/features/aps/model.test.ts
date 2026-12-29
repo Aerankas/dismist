@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { APView } from '@/gen/api.gen'
-import { channelsText, filterAPs, lastBoot, needsAttention, offlineFor, pushChip, siteChannels, sortAPs, bandCounts } from './model'
+import { channelsText, classifyInactiveVLANs, filterAPs, lastBoot, needsAttention, offlineFor, pushChip, siteChannels, sortAPs, bandCounts } from './model'
 
 const now = Date.parse('2026-11-14T12:00:00Z')
 const iso = (msAgo: number) => new Date(now - msAgo).toISOString()
@@ -108,5 +108,63 @@ describe('pushChip', () => {
     expect(pushChip({ ap_id: 'x', revision: 43, state: 'timeout', error: '' }, base)?.label).toBe('Timed out rev 43')
     expect(pushChip({ ap_id: 'x', revision: 43, state: 'applied', error: '' }, { applied_revision: 43, config_revision: 43 })?.tone).toBe('good')
     expect(pushChip(undefined, base)).toBeNull()
+  })
+})
+
+describe('classifyInactiveVLANs', () => {
+  it('prefers server-computed inactive_vlan_details including clients_affected', () => {
+    expect(
+      classifyInactiveVLANs({
+        inactive_vlans: [40, 25, 35, 30],
+        lldp: [],
+        inactive_vlan_details: [
+          { vlan: 40, status: 'idle_lldp', lldp_tagged: true, has_lldp_vlans: true, clients: 0, ssids: ['guest'] },
+          { vlan: 25, status: 'clients_affected', lldp_tagged: true, has_lldp_vlans: true, clients: 2, ssids: ['kids'] },
+          { vlan: 35, status: 'missing_lldp', lldp_tagged: false, has_lldp_vlans: true, clients: 0, ssids: ['iot'] },
+          { vlan: 30, status: 'unconfirmed', lldp_tagged: false, has_lldp_vlans: false, clients: 0, ssids: ['other'] },
+        ],
+      }),
+    ).toEqual({
+      unconfirmed: [30],
+      clientsAffected: [25],
+      missingLLDP: [35],
+      lldpIdle: [40],
+      hasLLDPVLANs: true,
+    })
+  })
+
+  it('scopes fallback LLDP classification to uplink eth0 and deduplicates/sorts', () => {
+    const lldp = [
+      { port: 'eth0', system_name: 'sw', system_desc: '', port_id: 'Gi0/7', port_desc: '', chassis_id: 'aa', mgmt_address: '', native_vlan: 1, vlans: [1, 20, 40] },
+      { port: 'eth1', system_name: 'ds', system_desc: '', port_id: 'Gi0/1', port_desc: '', chassis_id: 'bb', mgmt_address: '', native_vlan: 1, vlans: [25] },
+    ]
+    expect(classifyInactiveVLANs({ inactive_vlans: [40, 25, 40, 0, 5000], lldp })).toEqual({
+      unconfirmed: [],
+      clientsAffected: [],
+      missingLLDP: [25],
+      lldpIdle: [40],
+      hasLLDPVLANs: true,
+    })
+  })
+
+  it('treats all inactive VLANs as unconfirmed when LLDP advertises no VLANs', () => {
+    expect(classifyInactiveVLANs({ inactive_vlans: [40, 25], lldp: [] })).toEqual({
+      unconfirmed: [25, 40],
+      clientsAffected: [],
+      missingLLDP: [],
+      lldpIdle: [],
+      hasLLDPVLANs: false,
+    })
+  })
+
+  it('includes native_vlan in the LLDP set', () => {
+    const lldp = [{ port: 'eth0', system_name: 'sw', system_desc: '', port_id: 'Gi0/7', port_desc: '', chassis_id: 'aa', mgmt_address: '', native_vlan: 10, vlans: [] }]
+    expect(classifyInactiveVLANs({ inactive_vlans: [10, 20], lldp })).toEqual({
+      unconfirmed: [],
+      clientsAffected: [],
+      missingLLDP: [20],
+      lldpIdle: [10],
+      hasLLDPVLANs: true,
+    })
   })
 })
