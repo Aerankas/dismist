@@ -2,6 +2,7 @@ import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query
 import { api } from '@/api/client'
 import { keys, stale } from '@/api/keys'
 import type { APDetail, APLog, APStatus, APTelemetry, APView, MutationResponse, PendingAP } from '@/gen/api.gen'
+import { TestedFirmware, TestedFirmware012 } from '@/gen/api.gen'
 
 // AP reads and actions for the monitoring screens (design §3.4, §3.5, §4.9;
 // workstream E). Lists come from one request per site and are patched by the
@@ -89,7 +90,10 @@ export function normaliseAP(row: Record<string, unknown>): APView {
     model: str(row.model),
     model_source: row.model_source === 'record' ? 'record' : 'ap',
     firmware: str(row.firmware),
-    firmware_tested: typeof row.firmware_tested === 'boolean' ? row.firmware_tested : str(row.firmware) === 'apfw-0.15.35064-noro-84df',
+    firmware_tested:
+      typeof row.firmware_tested === 'boolean'
+        ? row.firmware_tested
+        : str(row.firmware) === TestedFirmware || str(row.firmware) === TestedFirmware012,
     status: 'in_sync',
     flags: Array.isArray(row.flags) ? row.flags.filter((f): f is string => typeof f === 'string') : [],
     connected: Boolean(row.connected),

@@ -46,7 +46,8 @@ import (
 // requests is logged as "failed to find conversation", so commands use
 // handle 0, and service class 2 like every captured cloud message.
 //
-// None of this has been seen on a live AP, so it is needs-live-test: every
+// Only disconnect on apfw-0.12.27458-lollys-95b8 has been observed on live
+// hardware so far (see apcmd_verified.go and docs/verification.md): every
 // command is refused unless the AP's ap_cmd protocol feature is on, and
 // reboot stays available over SSH ("dismist ap33 ssh reboot").
 

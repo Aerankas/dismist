@@ -283,7 +283,7 @@ func (s *Server) apViewFrom(ctx apContext, ap model.APRecord, obs apObs) api.APV
 		view.Model, view.ModelSource = model, "ap"
 	}
 	view.Firmware = firstNonEmpty(obs.status.Firmware, obs.telemetry.Firmware, known.Firmware, ap.Firmware)
-	view.FirmwareTested = view.Firmware == api.TestedFirmware
+	view.FirmwareTested = api.IsTestedFirmware(view.Firmware)
 	if view.LastSeen == nil {
 		view.LastSeen = timePtr(known.ObservedAt)
 	}
