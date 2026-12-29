@@ -13,8 +13,10 @@ import (
 	"github.com/nicko170/dismist/internal/compile/effective"
 	"github.com/nicko170/dismist/internal/compile/legacyv0"
 	"github.com/nicko170/dismist/internal/model"
+	"github.com/nicko170/dismist/internal/options/firmware"
 	"github.com/nicko170/dismist/internal/options/regdomain"
 	"github.com/nicko170/dismist/internal/rfplan"
+	"github.com/nicko170/dismist/internal/telemetry"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -389,6 +391,15 @@ func planSite(in V2Input, template []byte, s1 *model.State, site *model.Site, fr
 	// config.
 	siteLift := SiteLift{ID: site.ID, Probe: probeName}
 	liftSite(site, frozenSite, effectiveProbe, &siteLift)
+	apFirmware := map[string]string{}
+	for _, apID := range siteAPs {
+		fw := contexts[apID].ap.Firmware
+		apFirmware[apID] = fw
+		if fw == "" && len(in.VAPs[apID]) > 0 {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("AP %s: firmware unknown with %d reported VAP(s); assuming VAP index offset 0", apID, len(in.VAPs[apID])))
+		}
+	}
+	siteMax := compile.SiteMaxBSSIDIndex(*s1, site.ID)
 	lifts := map[string]*NetworkLift{}
 	for index := range s1.Networks {
 		network := &s1.Networks[index]
@@ -396,7 +407,7 @@ func planSite(in V2Input, template []byte, s1 *model.State, site *model.Site, fr
 			continue
 		}
 		lift := &NetworkLift{ID: network.ID, SiteID: network.SiteID, SSID: network.SSID}
-		if err := liftNetwork(network, effectiveProbe, siteAPs, in.VAPs, lift); err != nil {
+		if err := liftNetwork(network, effectiveProbe, siteAPs, in.VAPs, apFirmware, lift); err != nil {
 			report.Networks = append(report.Networks, *lift)
 			var refused *RefusedError
 			if errors.As(err, &refused) {
@@ -417,7 +428,11 @@ func planSite(in V2Input, template []byte, s1 *model.State, site *model.Site, fr
 	for index := range s1.Networks {
 		network := &s1.Networks[index]
 		if network.SiteID == site.ID && network.BSSIDIndex == 0 {
-			network.BSSIDIndex = compile.FreeBSSIDIndex(used)
+			free := compile.FreeBSSIDIndexMax(used, siteMax)
+			if free == 0 {
+				return refuse(report, ReasonBSSIDDiffer, fmt.Sprintf("site %s: every BSSID index (1 to %d) is in use", site.ID, siteMax))
+			}
+			network.BSSIDIndex = free
 			used[network.BSSIDIndex] = true
 			if lift := lifts[network.ID]; lift != nil {
 				lift.BSSIDIndex = network.BSSIDIndex
@@ -975,7 +990,7 @@ func liftAP(ap *model.APRecord, site model.Site, eff map[string]any, raw0 map[st
 // liftNetwork lifts one network's typed values from its WLAN in the
 // probe's effective config, and its BSSID index from field 32 (measured)
 // or the normaliser's rule 4 (predicted).
-func liftNetwork(network *model.Network, eff map[string]any, siteAPs []string, vaps map[string][]model.VAPRecord, lift *NetworkLift) error {
+func liftNetwork(network *model.Network, eff map[string]any, siteAPs []string, vaps map[string][]model.VAPRecord, apFirmware map[string]string, lift *NetworkLift) error {
 	w := elementBy(eff, "WLANs", "ID", network.ID)
 	if w == nil {
 		return fmt.Errorf("network %s is missing from the compiled config", network.ID)
@@ -1097,15 +1112,25 @@ func liftNetwork(network *model.Network, eff map[string]any, siteAPs []string, v
 
 	// BSSID index: measured from field 32 when any AP of the site
 	// reported this network, else predicted (rule 4). Never 0.
+	siteMax := firmware.MaxBSSIDIndexDefault
 	measured := map[int]bool{}
 	for _, apID := range siteAPs {
+		fw := apFirmware[apID]
+		offset := firmware.VAPIndexOffset(fw)
+		maxIndex := firmware.MaxBSSIDIndex(fw)
+		if maxIndex < siteMax {
+			siteMax = maxIndex
+		}
 		for _, vap := range vaps[apID] {
 			if vap.WLANID != network.ID {
 				continue
 			}
-			_, suffix, ok := strings.Cut(vap.Dev, ".")
-			index, err := strconv.Atoi(suffix)
-			if !ok || err != nil || index < 1 || index > 15 {
+			rawIndex := telemetry.VAPIndex(vap.Dev)
+			index := rawIndex - offset
+			if rawIndex < 0 || index < 1 || index > maxIndex {
+				if offset != 0 && rawIndex >= 0 {
+					return &RefusedError{Reason: fmt.Sprintf("network %s: VAP %s has no usable BSSID index (%d - offset %d = %d for %s)", network.ID, vap.Dev, rawIndex, offset, index, fw)}
+				}
 				return &RefusedError{Reason: fmt.Sprintf("network %s: VAP %s has no usable BSSID index", network.ID, vap.Dev)}
 			}
 			measured[index] = true
@@ -1116,6 +1141,9 @@ func liftNetwork(network *model.Network, eff map[string]any, siteAPs []string, v
 		for _, element := range configs {
 			bc, _ := element.(map[string]any)
 			if index := intAt(bc, "BSSIDIndex"); index > 0 {
+				if index > siteMax {
+					return &RefusedError{Reason: fmt.Sprintf("network %s: predicted BSSID index %d exceeds site maximum %d", network.ID, index, siteMax)}
+				}
 				predicted[index] = true
 			}
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nicko170/dismist/internal/compile/effective"
 	"github.com/nicko170/dismist/internal/model"
+	"github.com/nicko170/dismist/internal/options/firmware"
 	"github.com/nicko170/dismist/internal/options/regdomain"
 	"golang.org/x/crypto/ssh"
 )
@@ -70,7 +71,7 @@ func validateConfig(root map[string]any, in Input, warnings []Warning) ([]Valida
 		}
 	}
 	validateTop(v, root)
-	bandsWithWLAN := validateWLANs(v, root)
+	bandsWithWLAN := validateWLANs(v, root, in.AP.Firmware)
 	validateRadios(v, root, in, bandsWithWLAN)
 	return v.errors, v.warnings
 }
@@ -146,7 +147,8 @@ func validateTop(v *validator, root map[string]any) {
 
 // validateWLANs checks every WLAN [WLAN §4] and returns the bands that
 // have an enabled WLAN.
-func validateWLANs(v *validator, root map[string]any) map[string]bool {
+func validateWLANs(v *validator, root map[string]any, apFirmware string) map[string]bool {
+	maxBSSIDIndex := firmware.MaxBSSIDIndex(apFirmware)
 	wlans, _ := root["WLANs"].([]any)
 	onBand := map[string]bool{}
 	perBand := map[string]int{}
@@ -201,8 +203,8 @@ func validateWLANs(v *validator, root map[string]any) map[string]bool {
 				}
 				band := stringOf(bc, "Band")
 				index := intOf(bc, "BSSIDIndex")
-				if index < 1 || index > 15 {
-					v.fail("firmware_rule", "wlan.bssid_index", path+".BandConfigs.BSSIDIndex", "BSSID index must be 1 to 15 (got %d)", index)
+				if index < 1 || index > maxBSSIDIndex {
+					v.fail("firmware_rule", "wlan.bssid_index", path+".BandConfigs.BSSIDIndex", "BSSID index must be 1 to %d (got %d)", maxBSSIDIndex, index)
 					continue
 				}
 				if other, taken := indexes[band][index]; taken && other != id {

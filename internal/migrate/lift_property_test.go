@@ -81,7 +81,7 @@ func TestCompileLiftCompileProperty(t *testing.T) {
 			t.Fatalf("iteration %d: RF lifted unmanaged: %s", iteration, siteLift.RFReason)
 		}
 		var networkLift NetworkLift
-		if err := liftNetwork(&lifted.Networks[0], eff, []string{liveAP}, nil, &networkLift); err != nil {
+		if err := liftNetwork(&lifted.Networks[0], eff, []string{liveAP}, nil, nil, &networkLift); err != nil {
 			t.Fatalf("iteration %d: %v", iteration, err)
 		}
 		liftAP(&lifted.APs[0], lifted.Sites[0], eff, folded)
