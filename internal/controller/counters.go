@@ -11,7 +11,7 @@ import (
 var frameSubjects = [...]string{
 	"get-time", "ep-auth", "ep-config", "ep-telemetry", "ping", "ping2",
 	"udp-setup", "udp-rekey", "ep-subscribe", "ep-file", "wlc-site-rest",
-	"ep-ip-register", "ip6", "ep-config-change", "ap-cmd-rx",
+	"ep-ip-register", "ip6", "ep-req", "ep-config-change", "ap-cmd-rx",
 }
 
 // SubjectOther is the frame counter for subjects outside FrameSubjects.
@@ -101,7 +101,7 @@ type Counters struct {
 	Telemetry map[string]uint64 `json:"telemetry"`
 	// Replies counts the protocol-feature replies sent, by feature name
 	// (only reply features: pong2, subscribe_reply, file_discard,
-	// site_rest_404).
+	// site_rest_404, not_modified, neighbor_report).
 	Replies map[string]uint64 `json:"replies"`
 	// Reboots counts reboots detected (design §5.4 "Reboot vs reconnect").
 	Reboots uint64 `json:"reboots"`
@@ -131,7 +131,7 @@ type Counters struct {
 }
 
 // replyFeatures are the features that answer an AP frame (Counters.Replies).
-var replyFeatures = [...]Feature{FeaturePong2, FeatureSubscribeReply, FeatureFileDiscard, FeatureSiteRest404, FeatureNotModified}
+var replyFeatures = [...]Feature{FeaturePong2, FeatureSubscribeReply, FeatureFileDiscard, FeatureSiteRest404, FeatureNotModified, FeatureNeighborReport}
 
 func replyIndex(feature Feature) int {
 	for index, known := range replyFeatures {

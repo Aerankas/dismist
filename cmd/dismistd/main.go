@@ -242,6 +242,7 @@ func main() {
 		defer close(eventsDone)
 		events.Run(eventsCtx)
 	}()
+	var manager *controller.Manager
 	registryConfig := registryOptions{
 		Base:    base,
 		CertDER: certificate.Certificate[0], ServerName: *serverName,
@@ -256,6 +257,7 @@ func main() {
 		Events:             events.Event,
 		Status:             newAPStatusSink(store.APStatus()),
 		LastKnownVAPs:      lastKnownVAPs(store.APStatus()),
+		Neighbors:          neighborLookup(store, func() *controller.Manager { return manager }),
 		OnPush: func(event controller.PushEvent) {
 			if operatorAPI != nil {
 				operatorAPI.PublishPush(api.PushEvent{APID: event.APID, Revision: event.Revision,
@@ -282,7 +284,7 @@ func main() {
 		PushMode: func(ap model.APRecord) string { return ap.PushMode },
 		OnScan:   storeScan(store, siteOf),
 	}
-	manager, err := prepareAPs(withSecrets(state), registryConfig)
+	manager, err = prepareAPs(withSecrets(state), registryConfig)
 	if err != nil {
 		log.Fatal(err)
 	}

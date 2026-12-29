@@ -64,6 +64,9 @@ type registryOptions struct {
 	OnScan func(apID string, at time.Time, scan telemetry.Scan)
 	// OnCommandOutput receives ap-cmd-output- messages (phase 4).
 	OnCommandOutput func(apID string, output telemetry.CommandOutput)
+	// Neighbors returns live VAP candidates in the same site and WLAN for
+	// IEEE 802.11k Neighbor Report Responses (ep-req).
+	Neighbors func(apID, wlanID string) []controller.NeighborReportEntry
 	// Timings overrides the protocol timers (tests).
 	Timings controller.Timings
 }
@@ -181,6 +184,7 @@ func applyProtocolOptions(serverOptions *controller.Options, ap model.APRecord, 
 	serverOptions.OnPushModeLearned = options.OnPushModeLearned
 	serverOptions.OnScan = options.OnScan
 	serverOptions.OnCommandOutput = options.OnCommandOutput
+	serverOptions.Neighbors = options.Neighbors
 	serverOptions.OnLocateExpired = options.OnLocateExpired
 	serverOptions.Timings = options.Timings
 	serverOptions.LocalFiles = effective.LocalFilesState(ap.LocalFiles)
