@@ -194,12 +194,25 @@ type PowerView struct {
 	Constrained bool     `json:"constrained"`
 }
 
+// InactiveVLANView describes one VLAN reported inactive by field 79,
+// enriched with the switch uplink's LLDP VLAN list and associated client
+// counts.
+type InactiveVLANView struct {
+	VLAN         int      `json:"vlan"`
+	Status       string   `json:"status" tstype:"'idle_lldp' | 'missing_lldp' | 'clients_affected' | 'unconfirmed'"`
+	LLDPTagged   bool     `json:"lldp_tagged"`
+	HasLLDPVLANs bool     `json:"has_lldp_vlans"`
+	Clients      int      `json:"clients"`
+	SSIDs        []string `json:"ssids"`
+}
+
 // APUplink is the Uplink tab.
 type APUplink struct {
-	Ports         []PortView `json:"ports"`
-	LLDP          []LLDPView `json:"lldp"`
-	Power         *PowerView `json:"power" tstype:"PowerView | null,required"`
-	InactiveVLANs []int      `json:"inactive_vlans"`
+	Ports               []PortView         `json:"ports"`
+	LLDP                []LLDPView         `json:"lldp"`
+	Power               *PowerView         `json:"power" tstype:"PowerView | null,required"`
+	InactiveVLANs       []int              `json:"inactive_vlans"`
+	InactiveVLANDetails []InactiveVLANView `json:"inactive_vlan_details,omitempty"`
 }
 
 // APIP is the AP's management IP lease.

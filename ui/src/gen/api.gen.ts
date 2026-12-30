@@ -273,6 +273,19 @@ export interface PowerView {
   constrained: boolean;
 }
 /**
+ * InactiveVLANView describes one VLAN reported inactive by field 79,
+ * enriched with the switch uplink's LLDP VLAN list and associated client
+ * counts.
+ */
+export interface InactiveVLANView {
+  vlan: number /* int */;
+  status: 'idle_lldp' | 'missing_lldp' | 'clients_affected' | 'unconfirmed';
+  lldp_tagged: boolean;
+  has_lldp_vlans: boolean;
+  clients: number /* int */;
+  ssids: string[];
+}
+/**
  * APUplink is the Uplink tab.
  */
 export interface APUplink {
@@ -280,6 +293,7 @@ export interface APUplink {
   lldp: LLDPView[];
   power: PowerView | null;
   inactive_vlans: number /* int */[];
+  inactive_vlan_details?: InactiveVLANView[];
 }
 /**
  * APIP is the AP's management IP lease.

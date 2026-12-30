@@ -459,9 +459,105 @@ func uplinkView(obs apObs) api.APUplink {
 		view.Power = pv
 	}
 	if obs.telemetry.InactiveVLANs != nil {
-		view.InactiveVLANs = append(view.InactiveVLANs, obs.telemetry.InactiveVLANs...)
+		seen := make(map[int]bool, len(obs.telemetry.InactiveVLANs))
+		for _, vlan := range obs.telemetry.InactiveVLANs {
+			if vlan >= 1 && vlan <= 4094 && !seen[vlan] {
+				seen[vlan] = true
+				view.InactiveVLANs = append(view.InactiveVLANs, vlan)
+			}
+		}
+		sort.Ints(view.InactiveVLANs)
 	}
 	return view
+}
+
+// inactiveVLANDetails enriches uplink.InactiveVLANs with uplink LLDP status
+// and associated client counts from the site's networks and live VAPs.
+func inactiveVLANDetails(inactive []int, lldp []api.LLDPView, vaps []obsVAP, networks []model.Network, siteID string) []api.InactiveVLANView {
+	if len(inactive) == 0 {
+		return nil
+	}
+	var scoped []api.LLDPView
+	for _, neighbor := range lldp {
+		port := strings.ToLower(strings.TrimSpace(neighbor.Port))
+		if port == "" || port == "eth0" {
+			scoped = append(scoped, neighbor)
+		}
+	}
+	if len(scoped) == 0 {
+		scoped = lldp
+	}
+	advertised := make(map[int]bool)
+	for _, neighbor := range scoped {
+		if neighbor.NativeVLAN >= 1 && neighbor.NativeVLAN <= 4094 {
+			advertised[neighbor.NativeVLAN] = true
+		}
+		for _, vlan := range neighbor.VLANs {
+			if vlan >= 1 && vlan <= 4094 {
+				advertised[vlan] = true
+			}
+		}
+	}
+	hasLLDPVLANs := len(advertised) > 0
+
+	clientsByWLAN := make(map[string]int, len(vaps))
+	for _, vap := range vaps {
+		if vap.WLANID != "" {
+			clientsByWLAN[strings.ToLower(vap.WLANID)] += vap.Clients
+		}
+	}
+	type netInfo struct {
+		clients int
+		ssids   []string
+		seen    map[string]bool
+	}
+	byVLAN := make(map[int]*netInfo)
+	for _, network := range networks {
+		if network.SiteID != siteID || !network.Enabled || network.VLANID < 1 || network.VLANID > 4094 {
+			continue
+		}
+		info := byVLAN[network.VLANID]
+		if info == nil {
+			info = &netInfo{seen: make(map[string]bool)}
+			byVLAN[network.VLANID] = info
+		}
+		info.clients += clientsByWLAN[strings.ToLower(network.ID)]
+		if network.SSID != "" && !info.seen[network.SSID] {
+			info.seen[network.SSID] = true
+			info.ssids = append(info.ssids, network.SSID)
+		}
+	}
+
+	details := make([]api.InactiveVLANView, 0, len(inactive))
+	for _, vlan := range inactive {
+		lldpTagged := hasLLDPVLANs && advertised[vlan]
+		clients := 0
+		ssids := []string{}
+		if info := byVLAN[vlan]; info != nil {
+			clients = info.clients
+			if len(info.ssids) > 0 {
+				ssids = info.ssids
+			}
+		}
+		status := "unconfirmed"
+		switch {
+		case lldpTagged && clients == 0:
+			status = "idle_lldp"
+		case lldpTagged && clients > 0:
+			status = "clients_affected"
+		case hasLLDPVLANs && !lldpTagged:
+			status = "missing_lldp"
+		}
+		details = append(details, api.InactiveVLANView{
+			VLAN:         vlan,
+			Status:       status,
+			LLDPTagged:   lldpTagged,
+			HasLLDPVLANs: hasLLDPVLANs,
+			Clients:      clients,
+			SSIDs:        ssids,
+		})
+	}
+	return details
 }
 
 func ipView(obs apObs) api.APIP {
@@ -583,6 +679,7 @@ func (s *Server) apDetail(ctx apContext, ap model.APRecord) api.APDetail {
 	if fresh {
 		detail.Health = healthView(obs)
 		detail.Uplink = uplinkView(obs)
+		detail.Uplink.InactiveVLANDetails = inactiveVLANDetails(detail.Uplink.InactiveVLANs, detail.Uplink.LLDP, obs.telemetry.VAPs, ctx.state.Networks, ap.SiteID)
 		detail.IP = ipView(obs)
 		detail.RadiosDetail = radioViews(obs)
 		detail.WLANsLive = wlansLive(obs)

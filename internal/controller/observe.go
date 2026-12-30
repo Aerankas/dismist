@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -25,9 +26,11 @@ type observeState struct {
 	// state, by radio index, for the radio events.
 	channels map[int]int
 	radar    map[int]bool
-	// inactiveVLANs maps a VLAN raised as inactive to its event ID, so the
-	// event that clears it resolves it.
-	inactiveVLANs map[int]string
+	// inactiveVLANs maps a VLAN raised as inactive to its last event ID,
+	// severity, and reason, so an info-level idle event can escalate to
+	// warning, a pre-LLDP warning can settle to info once LLDP arrives, and
+	// the event that clears it resolves it.
+	inactiveVLANs map[int]inactiveVLANState
 	// kmsgSeen are the kernel log sequence numbers already in the ring.
 	kmsgSeen map[string]bool
 	// lastPorts and lastPortsAt are the previous full frame's ports, for
@@ -43,6 +46,7 @@ type observeState struct {
 func (o *observeState) newSession(bootCount uint64) {
 	o.clockWarned = false
 	o.driftSince = time.Time{}
+	o.inactiveVLANs = nil
 	if bootCount > o.bootCount {
 		o.bootCount = bootCount
 	}
@@ -332,9 +336,87 @@ func (s *Server) radioEventsLocked(now time.Time) {
 	}
 }
 
+type inactiveVLANState struct {
+	id       string
+	severity string
+	reason   string // "idle_lldp" | "no_lldp" | "missing_lldp" | "clients"
+}
+
+type vlanWLAN struct {
+	id   string
+	ssid string
+}
+
+// lldpAdvertisedVLANs returns the set of VLAN IDs advertised by the AP's
+// uplink LLDP neighbor(s) (preferring eth0 or empty APPort for 0.12/0.14;
+// falling back to all neighbors only when no uplink entry exists) and
+// whether any valid VLAN information was advertised.
+func lldpAdvertisedVLANs(lldp []telemetry.LLDPNeighbor) (map[int]bool, bool) {
+	var scoped []telemetry.LLDPNeighbor
+	for _, neighbor := range lldp {
+		port := strings.ToLower(strings.TrimSpace(neighbor.APPort))
+		if port == "" || port == "eth0" {
+			scoped = append(scoped, neighbor)
+		}
+	}
+	if len(scoped) == 0 {
+		scoped = lldp
+	}
+	advertised := make(map[int]bool)
+	for _, neighbor := range scoped {
+		if neighbor.NativeVLAN >= 1 && neighbor.NativeVLAN <= 4094 {
+			advertised[neighbor.NativeVLAN] = true
+		}
+		for _, vlan := range neighbor.VLANs {
+			if vlan.ID >= 1 && vlan.ID <= 4094 {
+				advertised[vlan.ID] = true
+			}
+		}
+	}
+	return advertised, len(advertised) > 0
+}
+
+// vlanClientCount returns the total associated clients on VAPs belonging to
+// wlans.
+func vlanClientCount(wlans []vlanWLAN, vaps []telemetry.VAP) int {
+	if len(wlans) == 0 || len(vaps) == 0 {
+		return 0
+	}
+	ids := make(map[string]bool, len(wlans))
+	for _, wlan := range wlans {
+		if wlan.id != "" {
+			ids[strings.ToLower(wlan.id)] = true
+		}
+	}
+	total := 0
+	for _, vap := range vaps {
+		if vap.Clients > 0 && ids[strings.ToLower(vap.WLANID)] {
+			total += vap.Clients
+		}
+	}
+	return total
+}
+
+func uniqueSSIDs(wlans []vlanWLAN) []string {
+	seen := make(map[string]bool, len(wlans))
+	ssids := make([]string, 0, len(wlans))
+	for _, wlan := range wlans {
+		if !seen[wlan.ssid] {
+			seen[wlan.ssid] = true
+			ssids = append(ssids, wlan.ssid)
+		}
+	}
+	return ssids
+}
+
 // inactiveVLANsLocked raises an event when field 79 lists a VLAN that an
 // enabled WLAN of the served config uses, and resolves it when the VLAN
-// is active again (design §5.8).
+// is active again (design §5.8). When the uplink switch's LLDP neighbor
+// advertises the VLAN and no clients are associated on its WLANs, it is
+// logged at info severity instead of warning. A pre-LLDP "no_lldp" warning
+// transitions to info if LLDP arrives confirming the VLAN is tagged and
+// idle; info escalates to warning if LLDP drops the VLAN or a client
+// connects while it remains inactive.
 func (s *Server) inactiveVLANsLocked(now time.Time) {
 	used := wlanVLANs(s.config)
 	inactive := make(map[int]bool, len(s.stats.InactiveVLANs))
@@ -342,37 +424,95 @@ func (s *Server) inactiveVLANsLocked(now time.Time) {
 		inactive[vlan] = true
 	}
 	if s.observe.inactiveVLANs == nil {
-		s.observe.inactiveVLANs = make(map[int]string)
+		s.observe.inactiveVLANs = make(map[int]inactiveVLANState)
 	}
-	for vlan, ssids := range used {
+	advertised, hasLLDPVLANs := lldpAdvertisedVLANs(s.stats.LLDP)
+	vlans := make([]int, 0, len(used))
+	for vlan := range used {
+		vlans = append(vlans, vlan)
+	}
+	sort.Ints(vlans)
+	for _, vlan := range vlans {
 		if !inactive[vlan] {
 			continue
 		}
-		if _, raised := s.observe.inactiveVLANs[vlan]; raised {
-			continue
+		wlans := used[vlan]
+		lldpTagged := hasLLDPVLANs && advertised[vlan]
+		clients := vlanClientCount(wlans, s.stats.VAPs)
+		hasClients := clients > 0
+		severity := SeverityWarning
+		reason := "no_lldp"
+		switch {
+		case lldpTagged && !hasClients:
+			severity = SeverityInfo
+			reason = "idle_lldp"
+		case lldpTagged && hasClients:
+			reason = "clients"
+		case hasLLDPVLANs && !lldpTagged:
+			reason = "missing_lldp"
+		}
+		prev, raised := s.observe.inactiveVLANs[vlan]
+		if raised {
+			// Skip if unchanged, or keep a client/missing_lldp warning latched.
+			if prev.reason == reason || (prev.severity == SeverityWarning && prev.reason != "no_lldp") {
+				continue
+			}
+			// Do not churn between no_lldp warning and other warnings unnecessarily
+			// unless reason specifically became more informative.
+			if prev.reason == "no_lldp" && reason == "no_lldp" {
+				continue
+			}
+		}
+		ssids := uniqueSSIDs(wlans)
+		title := fmt.Sprintf("VLAN %d is not active on the AP's uplink", vlan)
+		detail := "used by " + strings.Join(ssids, ", ")
+		switch reason {
+		case "idle_lldp":
+			title = fmt.Sprintf("VLAN %d has no recent traffic on the AP's uplink", vlan)
+			detail += " (tagged on switch via LLDP; 0 clients)"
+		case "clients":
+			detail += " (tagged on switch via LLDP; clients associated)"
+		case "missing_lldp":
+			detail += " (missing from switch LLDP VLAN list)"
 		}
 		id := newEventID(now)
-		s.observe.inactiveVLANs[vlan] = id
-		data, _ := json.Marshal(map[string]any{"vlan": vlan, "ssids": ssids})
-		s.emitLocked(Event{ID: id, At: now, Kind: EventInactiveVLAN, Severity: SeverityWarning,
-			Title:  fmt.Sprintf("VLAN %d is not active on the AP's uplink", vlan),
-			Detail: "used by " + strings.Join(ssids, ", "), Data: data})
-	}
-	for vlan, id := range s.observe.inactiveVLANs {
-		if inactive[vlan] {
-			continue
+		var corrects []string
+		if raised {
+			corrects = []string{prev.id}
 		}
+		s.observe.inactiveVLANs[vlan] = inactiveVLANState{id: id, severity: severity, reason: reason}
+		data, _ := json.Marshal(map[string]any{
+			"vlan":           vlan,
+			"ssids":          ssids,
+			"lldp_tagged":    lldpTagged,
+			"has_lldp_vlans": hasLLDPVLANs,
+			"has_clients":    hasClients,
+			"clients":        clients,
+		})
+		s.emitLocked(Event{ID: id, At: now, Kind: EventInactiveVLAN, Severity: severity,
+			Title: title, Detail: detail, Data: data, Corrects: corrects})
+	}
+	activeKeys := make([]int, 0, len(s.observe.inactiveVLANs))
+	for vlan := range s.observe.inactiveVLANs {
+		if !inactive[vlan] {
+			activeKeys = append(activeKeys, vlan)
+		}
+	}
+	sort.Ints(activeKeys)
+	for _, vlan := range activeKeys {
+		prev := s.observe.inactiveVLANs[vlan]
 		delete(s.observe.inactiveVLANs, vlan)
 		s.emitLocked(Event{At: now, Kind: EventInactiveVLAN, Severity: SeverityInfo,
-			Title: fmt.Sprintf("VLAN %d is active on the AP's uplink again", vlan), Corrects: []string{id}})
+			Title: fmt.Sprintf("VLAN %d is active on the AP's uplink again", vlan), Corrects: []string{prev.id}})
 	}
 }
 
 // wlanVLANs returns the VLANs enabled WLANs of a config use, with their
-// SSIDs. Keys match the way the firmware decodes JSON (case-insensitive).
-func wlanVLANs(config []byte) map[int][]string {
+// IDs and SSIDs. Keys match the way the firmware decodes JSON (case-insensitive).
+func wlanVLANs(config []byte) map[int][]vlanWLAN {
 	var parsed struct {
 		WLANs []struct {
+			ID      string
 			SSID    string
 			Enabled bool
 			Vlans   []json.RawMessage
@@ -381,7 +521,7 @@ func wlanVLANs(config []byte) map[int][]string {
 	if json.Unmarshal(config, &parsed) != nil {
 		return nil
 	}
-	result := make(map[int][]string)
+	result := make(map[int][]vlanWLAN)
 	for _, wlan := range parsed.WLANs {
 		if !wlan.Enabled || len(wlan.Vlans) == 0 {
 			continue
@@ -395,7 +535,7 @@ func wlanVLANs(config []byte) map[int][]string {
 			vlan = number
 		}
 		if vlan >= 1 && vlan <= 4094 {
-			result[vlan] = append(result[vlan], cleanHelloString(wlan.SSID, 32))
+			result[vlan] = append(result[vlan], vlanWLAN{id: wlan.ID, ssid: cleanHelloString(wlan.SSID, 32)})
 		}
 	}
 	return result

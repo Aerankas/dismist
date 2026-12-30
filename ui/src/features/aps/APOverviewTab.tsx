@@ -14,6 +14,7 @@ import { Card, Dash, Facts, actionLink } from '@/features/overview/kit/Card'
 import { EventDrawer } from '@/features/events/EventDrawer'
 import { EventList } from '@/features/events/EventList'
 import { bandName, orderRadios, radioLine, uplinkSummary } from './format'
+import { classifyInactiveVLANs } from './model'
 
 // AP detail Overview tab (design §3.5): health, connection, config, radios
 // summary, uplink summary, broadcasting VAPs, recent events.
@@ -57,6 +58,8 @@ export function APOverviewTab({ ap, siteId }: { ap: APDetail; siteId: string }) 
   const access = orderRadios(ap.radios_detail).filter((r) => r.role !== 'scan')
   const offline = !ap.connected
   const ble = useQuery({ ...apBLEQuery(ap.id), enabled: ap.connected, refetchInterval: 60_000, retry: false })
+  const { unconfirmed, clientsAffected, missingLLDP, lldpIdle } = classifyInactiveVLANs(ap.uplink)
+  const warnVLANs = [...missingLLDP, ...clientsAffected, ...unconfirmed].sort((a, b) => a - b)
 
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-2">
@@ -205,8 +208,11 @@ export function APOverviewTab({ ap, siteId }: { ap: APDetail; siteId: string }) 
       >
         <p className="text-sm break-words">{uplinkSummary(ap) || <span className="text-muted-foreground">No uplink data yet.</span>}</p>
         {ap.uplink.power?.constrained ? <Chip tone="warn" className="mt-2">PoE constrained</Chip> : null}
-        {ap.uplink.inactive_vlans.length ? (
-          <p className="mt-2 text-sm text-warning">VLAN {ap.uplink.inactive_vlans.join(', ')} not reaching this AP’s uplink.</p>
+        {warnVLANs.length ? (
+          <p className="mt-2 text-sm text-warning">VLAN {warnVLANs.join(', ')} not reaching this AP’s uplink.</p>
+        ) : null}
+        {lldpIdle.length ? (
+          <p className="mt-2 text-sm text-muted-foreground">VLAN {lldpIdle.join(', ')}: no recent traffic (tagged on switch via LLDP).</p>
         ) : null}
       </Card>
 

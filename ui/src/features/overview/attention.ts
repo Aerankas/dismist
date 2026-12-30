@@ -73,7 +73,7 @@ export function attentionItems({
     if (push[ap.id]?.state === 'timeout') add({ id: `pto-${ap.id}`, severity: 'warn', title: `${ap.name} did not fetch rev ${push[ap.id].revision}`, to })
   }
 
-  const vlanEvents = events.filter((e) => e.kind === 'inactive_vlan' && !e.resolved_by)
+  const vlanEvents = events.filter((e) => e.kind === 'inactive_vlan' && !e.resolved_by && e.severity !== 'info')
   for (const event of vlanEvents.slice(0, 3)) {
     add({
       id: `vlan-${event.id}`,

@@ -58,8 +58,10 @@ describe('attentionItems', () => {
       wss: { cert: { not_after: new Date(now + 5 * 86400_000).toISOString() } },
       migration: { state: 'legacy', reason: 'not enough disk', report_available: false },
     } as unknown as SystemView
-    const event = { id: 'e1', kind: 'inactive_vlan', title: 'VLAN 30 is not reaching Hallway', detail: '', resolved_by: null } as unknown as EventView
-    const items = attentionItems({ siteId: 'home', aps: [], now, system, events: [event] })
+    const event = { id: 'e1', kind: 'inactive_vlan', severity: 'warning', title: 'VLAN 30 is not reaching Hallway', detail: '', resolved_by: null } as unknown as EventView
+    const infoIdle = { id: 'e2', kind: 'inactive_vlan', severity: 'info', title: 'VLAN 25 has no recent traffic on the AP\'s uplink', detail: '', resolved_by: null } as unknown as EventView
+    const resolved = { id: 'e3', kind: 'inactive_vlan', severity: 'info', title: 'VLAN 30 is active on the AP\'s uplink again', detail: '', resolved_by: null } as unknown as EventView
+    const items = attentionItems({ siteId: 'home', aps: [], now, system, events: [event, infoIdle, resolved] })
     expect(items.map((i) => i.id)).toEqual(['cert', 'vlan-e1', 'legacy'])
     expect(items[0]).toMatchObject({ severity: 'crit', title: 'The AP endpoint certificate expires in 5 d' })
   })
