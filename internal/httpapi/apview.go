@@ -428,7 +428,12 @@ func uplinkView(obs apObs) api.APUplink {
 		if len(systemDesc) > 64 {
 			systemDesc = systemDesc[:64]
 		}
-		view.LLDP = append(view.LLDP, api.LLDPView{Port: neighbour.APPort, SystemName: neighbour.SystemName, SystemDesc: systemDesc,
+		port := neighbour.APPort
+		if port == "" {
+			// 0.12 and 0.14 omit 56.21 (AP_Port_name); assume single-uplink eth0, matching metrics LLDP_pwr.
+			port = "eth0"
+		}
+		view.LLDP = append(view.LLDP, api.LLDPView{Port: port, SystemName: neighbour.SystemName, SystemDesc: systemDesc,
 			PortID: neighbour.PortID, PortDesc: neighbour.PortDesc, ChassisID: neighbour.ChassisID, MgmtAddress: neighbour.MgmtAddress,
 			NativeVLAN: neighbour.NativeVLAN, VLANs: vlans})
 	}
