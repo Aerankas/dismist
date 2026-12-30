@@ -96,6 +96,10 @@ type Options struct {
 	// OnCommandOutput receives ap-cmd-output- messages (ping, traceroute,
 	// arp output, phase 4).
 	OnCommandOutput func(apID string, output telemetry.CommandOutput)
+	// Neighbors returns live peer AP VAP candidates in the same site and
+	// WLAN for IEEE 802.11k Neighbor Report Responses (ep-req). Called
+	// without holding Server.mu.
+	Neighbors func(apID, wlanID string) []NeighborReportEntry
 	// LocateUntil is when the AP's locate state expires (APRecord
 	// .LocateUntil); OnLocateExpired is called then, to clear it and push
 	// LED.Locator=false (design §5.6).
@@ -170,6 +174,8 @@ type Server struct {
 	onVerified        func(apID string, result Verification)
 	onScan            func(apID string, at time.Time, scan telemetry.Scan)
 	onCommandOutput   func(apID string, output telemetry.CommandOutput)
+	neighbors         func(apID, wlanID string) []NeighborReportEntry
+	lastNeighborReply time.Time
 	onLocateExpired   func(apID string)
 	sink              StatusSink
 	localFiles        string
@@ -276,6 +282,7 @@ func NewServer(options Options) (*Server, error) {
 		onVerified:         options.OnVerified,
 		onScan:             options.OnScan,
 		onCommandOutput:    options.OnCommandOutput,
+		neighbors:          options.Neighbors,
 		onLocateExpired:    options.OnLocateExpired,
 		sink:               options.Status,
 		localFiles:         options.LocalFiles,
@@ -903,6 +910,13 @@ func (s *Server) handle(conn *apConn, authenticator Authenticator, remoteAddr st
 				return ErrAuthentication
 			}
 			s.handleIPRegister(message)
+		case "ep-req":
+			if state != authed {
+				return ErrAuthentication
+			}
+			if err := s.handleEPReq(conn, message); err != nil {
+				return err
+			}
 		default:
 			if state != authed {
 				return ErrAuthentication

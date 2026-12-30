@@ -27,6 +27,7 @@ export const PROTOCOL_FEATURES = [
   { name: 'pong2', subject: 'ping2', label: 'Reply to ping2 with Pong2', help: 'Lets the AP measure the controller round trip time.', confidence: 'likely' },
   { name: 'config_change_notify', subject: 'ep-config-change', label: 'Push config with ep-config-change', help: 'Asks the AP to fetch a new config instead of reconnecting it. Falls back to a reconnect if the AP does not fetch within 15 s.', confidence: 'likely' },
   { name: 'ap_cmd', subject: 'ap-cmd-rx', label: 'AP commands (ap-cmd-rx)', help: 'Reboot, radio restart and client disconnect over the controller session. The wire format is unverified; off until the lead tests it.', confidence: 'needs-live-test' },
+  { name: 'neighbor_report', subject: 'ep-req', label: 'Answer 802.11k neighbor reports', help: 'Replies to client 802.11k Neighbor Report Requests (ap-action-frame-) with the site’s live AP BSSIDs and channels.', confidence: 'confirmed' },
 ] as const
 
 export type ProtocolFeatureName = (typeof PROTOCOL_FEATURES)[number]['name']

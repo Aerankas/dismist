@@ -38,6 +38,10 @@ const (
 	// AppliedConfigTimestamp equals the current Timestamp with
 	// {"NotModified":true} (§5.6, phase 4, experimental).
 	FeatureNotModified Feature = "not_modified"
+	// FeatureNeighborReport answers ep-req (ap-action-frame-) 802.11k
+	// Neighbor Report Requests with live neighbor VAPs from the same site
+	// and WLAN.
+	FeatureNeighborReport Feature = "neighbor_report"
 )
 
 // allFeatures is the fixed list, in display order. Bit i of Features is
@@ -50,6 +54,7 @@ var allFeatures = []Feature{
 	FeatureConfigChangeNotify,
 	FeatureAPCmd,
 	FeatureNotModified,
+	FeatureNeighborReport,
 }
 
 // AllFeatures returns every feature name in display order.
