@@ -26,8 +26,21 @@ const (
 )
 
 // TestedFirmware is the firmware build the typed options were built
-// against; APView.FirmwareTested compares with it.
+// against.
 const TestedFirmware = "apfw-0.15.35064-noro-84df"
+
+// TestedFirmware012 is the apfw-0.12 build verified on live AP33 hardware.
+const TestedFirmware012 = "apfw-0.12.27458-lollys-95b8"
+
+// IsTestedFirmware reports whether firmware is a build verified with
+// dismist's typed options and runtime checks.
+func IsTestedFirmware(firmware string) bool {
+	switch firmware {
+	case TestedFirmware, TestedFirmware012:
+		return true
+	}
+	return false
+}
 
 // RadioSummary is one access radio in list views and the SSE.
 type RadioSummary struct {

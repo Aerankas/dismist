@@ -1,5 +1,5 @@
 import type { APDetail } from '@/gen/api.gen'
-import { TestedFirmware } from '@/gen/api.gen'
+import { TestedFirmware, TestedFirmware012 } from '@/gen/api.gen'
 import { Chip } from '@/components/app/StatusChip'
 import { Identifier } from '@/components/app/identifiers'
 import { KV } from '@/components/app/KV'
@@ -17,12 +17,13 @@ import { flagLabels, lastBoot, modelText } from './model'
 // and connection facts as a two-column list (two columns on phones too).
 // Model, firmware and serial come from the AP and are read-only (G5).
 
-export function FirmwareValue({ firmware }: { firmware: string }) {
+export function FirmwareValue({ firmware, tested }: { firmware: string; tested?: boolean }) {
   if (!firmware) return <span className="text-muted-foreground">Unknown until first connection</span>
+  const isTested = tested ?? (firmware === TestedFirmware || firmware === TestedFirmware012)
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
       <span className="font-mono text-[0.92em] break-all">{firmware}</span>
-      {firmware === TestedFirmware ? <Chip tone="good">tested</Chip> : <Chip tone="warn">untested firmware</Chip>}
+      {isTested ? <Chip tone="good">tested</Chip> : <Chip tone="warn">untested firmware</Chip>}
     </span>
   )
 }
@@ -46,7 +47,7 @@ export function APHeader({ ap, siteId, experimental }: { ap: APDetail; siteId: s
       ),
     },
     { label: 'Model', value: <span className={ap.model ? undefined : 'text-muted-foreground'}>{modelText(ap)}</span> },
-    { label: 'Firmware', value: <FirmwareValue firmware={ap.firmware} /> },
+    { label: 'Firmware', value: <FirmwareValue firmware={ap.firmware} tested={ap.firmware_tested} /> },
     {
       label: 'Serial · SKU',
       value: ap.identity.serial || ap.identity.sku ? [ap.identity.serial, ap.identity.sku].filter(Boolean).join(' · ') : <Dash />,

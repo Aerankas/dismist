@@ -548,3 +548,28 @@ The candidate reboot message is therefore subject `ap-cmd-rx` with body
 `{"Cmd":"reboot","Params":{"Reason":"<reason>"},"Clients":[],"Sender":"dismist","Reason":"<reason>"}`.
 Until P3.3 passes, reboot from the controller stays disabled (501
 `unverified_command`) and `dismist ap33 ssh reboot` is the supported route.
+
+### 2026-12-29: live AP33 pair (`apfw-0.12.27458-lollys-95b8`)
+
+Observed on two live AP33 units running `apfw-0.12.27458-lollys-95b8`
+(`a8-f7-d9-03-d9-b4` AP33-US and `ac-23-16-43-3e-f0` AP33-WW):
+
+- **Telemetry**: `dismist_ap_telemetry_decode_errors_total` remained `0` on
+  both APs; radios, VAPs, clients, health, LLDP neighbors, PoE power, and
+  PACE events decoded cleanly.
+- **BSSID/VAP index offset**: every WLAN reported VAP interface
+  `wlX.(BSSIDIndex+1)` across gaps (2.4 GHz indexes `1, 4` -> `wl1.2, wl1.5`;
+  5 GHz indexes `1, 2, 3, 5` -> `wl0.2, wl0.3, wl0.4, wl0.6`). Handled via
+  `firmware.VAPIndexOffset`.
+- **LLDP neighbor port**: protobuf field `56.21` (`APPort`) is omitted (as
+  on 0.14); consumers fall back to `eth0` for single-uplink APs.
+- **Client-triggered `ep-req`**: `ap-action-frame-` 802.11k Neighbor Report
+  Requests forwarded by `pace` (5 s timeout). Counted explicitly under
+  `frameSubjects` and answered when the `neighbor_report` protocol feature
+  is enabled. Live-verified on `a8-f7-d9-03-d9-b4` (`2026-12-30T03:28:53Z`):
+  `pace` logged `got NeighborReportResponse` and transmitted a 42-byte
+  802.11k Neighbor Report Response out `wl0.3` in ~5.8 ms with no `ep-req`
+  timeout.
+- **`ap-cmd-rx`**: `disconnect` audit entries recorded on live APs (other
+  commands such as `reboot` and `radio_reinit` remain unverified on this
+  build).

@@ -91,9 +91,13 @@ export const APStatusInSync = "in_sync";
 export type APStatus = typeof APStatusAuthFailing | typeof APStatusConfigError | typeof APStatusNeverConnected | typeof APStatusOffline | typeof APStatusRejected | typeof APStatusPending | typeof APStatusApplying | typeof APStatusInSync;
 /**
  * TestedFirmware is the firmware build the typed options were built
- * against; APView.FirmwareTested compares with it.
+ * against.
  */
 export const TestedFirmware = "apfw-0.15.35064-noro-84df";
+/**
+ * TestedFirmware012 is the apfw-0.12 build verified on live AP33 hardware.
+ */
+export const TestedFirmware012 = "apfw-0.12.27458-lollys-95b8";
 /**
  * RadioSummary is one access radio in list views and the SSE.
  */
