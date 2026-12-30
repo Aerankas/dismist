@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useRouterState } from '@tanstack/react-router'
 import { cn } from '@/lib/utils'
 
 // Sub-navigation as link tabs (design §2.2): on phones the strip scrolls in
@@ -10,10 +10,18 @@ export type TabItem = { label: string; to: string; params?: Record<string, strin
 
 export function LinkTabs({ items, label, className }: { items: TabItem[]; label: string; className?: string }) {
   const strip = useRef<HTMLDivElement>(null)
+  const pathname = useRouterState({ select: (s) => s.location.pathname })
   useEffect(() => {
-    const active = strip.current?.querySelector<HTMLElement>('[aria-current="page"]')
-    active?.scrollIntoView?.({ block: 'nearest', inline: 'center' })
-  })
+    const container = strip.current
+    const active = container?.querySelector<HTMLElement>('[aria-current="page"]')
+    if (!container || !active || container.scrollWidth <= container.clientWidth) return
+    const left = Math.max(0, active.offsetLeft - (container.clientWidth - active.offsetWidth) / 2)
+    if (typeof container.scrollTo === 'function') {
+      container.scrollTo({ left, behavior: 'instant' as ScrollBehavior })
+    } else {
+      container.scrollLeft = left
+    }
+  }, [pathname])
   return (
     <nav aria-label={label} className={cn('relative min-w-0 border-b', className)}>
       <div
