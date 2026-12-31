@@ -773,6 +773,53 @@ export const configHandlers: HttpHandler[] = [
     }
     return fail(501, { error: 'This AP command is not verified for this firmware.', code: 'unverified_command' })
   }),
+
+  // ---- client steering ----
+  http.get('/api/sites/:siteId/steering', ({ params }) =>
+    guard() ??
+    HttpResponse.json({
+      site_id: String(params.siteId),
+      evaluated_at: new Date().toISOString(),
+      in_quiet_hours: false,
+      interval_sec: 60,
+      last_run_at: new Date().toISOString(),
+      next_run_at: new Date(Date.now() + 60_000).toISOString(),
+      config: {
+        mode: 'manual',
+        bands: ['2.4'],
+        max_moves_per_run: 2,
+        ap_min_uptime_sec: 300,
+        client_min_dwell_sec: 300,
+        congested_util_pct: 50,
+        congested_own_bss_pct: 25,
+        sustained_congestion_min: 10,
+        min_util_headroom_pct: 15,
+        min_rssi_gain_db: 6,
+        target_rssi_floor_dbm: -72,
+        history_days: 30,
+        cooldown_steps_min: [10, 30, 120, 360],
+        skip_mobile_clients: true,
+        quiet_hours: null,
+      },
+      recommendations: [],
+      suppressed: [],
+      sticky_clients: [],
+      affinities: [],
+    }),
+  ),
+  http.put('/api/sites/:siteId/steering', async ({ request }) => {
+    const denied = guard()
+    if (denied) return denied
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    return HttpResponse.json({ ...body, updated_at: new Date().toISOString() })
+  }),
+  http.post('/api/sites/:siteId/steering/apply', ({ params, request }) => {
+    const denied = guard()
+    if (denied) return denied
+    return HttpResponse.json({ site_id: String(params.siteId), mode: 'manual', dry_run: isDryRun(request), applied: [], skipped: 0 })
+  }),
+  http.delete('/api/sites/:siteId/steering/backoff/:mac', ({ params }) => guard() ?? HttpResponse.json({ mac: String(params.mac), status: 'reset' })),
+  http.post('/api/sites/:siteId/steering/backoff/reset', ({ params }) => guard() ?? HttpResponse.json({ site_id: String(params.siteId), status: 'reset' })),
 ]
 
 /** The phase-1 fields the mutable AP list owns. */

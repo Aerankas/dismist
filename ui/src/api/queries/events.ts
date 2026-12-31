@@ -34,6 +34,7 @@ const kindLabels: Record<string, string> = {
   backup: 'Backup',
   gtk_rekey: 'Group key rekey',
   pace: 'AP event',
+  steering: 'Client steering',
 }
 
 export function kindLabel(kind: string): string {

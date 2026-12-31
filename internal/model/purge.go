@@ -47,7 +47,9 @@ func (s *BoltStore) PurgeSiteHistory(ctx context.Context, siteID string, batch i
 			return site
 		}
 		return nil
-	}, nil, "")
+	}, func(tx *bolt.Tx) error {
+		return purgeSiteSteering(tx, siteID)
+	}, "")
 }
 
 // purge deletes, for every site prefix where scope returns a non-nil

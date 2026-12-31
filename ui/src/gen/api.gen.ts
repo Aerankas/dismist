@@ -859,19 +859,24 @@ export type ClientList = ClientView[];
  */
 export type SessionList = SessionView[];
 /**
- * ClientMetaInput is PUT /api/clients/$mac/meta (phase 4).
+ * ClientMetaInput is PUT /api/clients/$mac/meta (phase 4, extended with
+ * optional client steering affinity fields).
  */
 export interface ClientMetaInput {
   alias: string;
   notes: string;
+  preferred_ap?: string;
+  steering_policy?: string;
 }
 /**
- * ClientMeta is a client's alias and notes.
+ * ClientMeta is a client's alias, notes, and optional steering affinity.
  */
 export interface ClientMeta {
   mac: string;
   alias: string;
   notes: string;
+  preferred_ap?: string;
+  steering_policy?: string;
 }
 
 //////////
@@ -1807,6 +1812,180 @@ export interface SiteSSHInput {
 export interface SiteDeleted {
   id: string;
   revision: number /* uint64 */;
+}
+
+//////////
+// source: steering.go
+
+/**
+ * QuietHoursView configures an optional local-time window during which
+ * automated background steering is paused.
+ */
+export interface QuietHoursView {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+/**
+ * SteeringConfigView is a site's client steering (Wi-Fi DRS) configuration.
+ */
+export interface SteeringConfigView {
+  mode: string;
+  bands: string[];
+  max_moves_per_run: number /* int */;
+  ap_min_uptime_sec: number /* int */;
+  client_min_dwell_sec: number /* int */;
+  congested_util_pct: number /* float64 */;
+  congested_own_bss_pct: number /* float64 */;
+  sustained_congestion_min: number /* int */;
+  min_util_headroom_pct: number /* float64 */;
+  min_rssi_gain_db: number /* int */;
+  target_rssi_floor_dbm: number /* int */;
+  history_days: number /* int */;
+  cooldown_steps_min: number /* int */[];
+  skip_mobile_clients: boolean;
+  quiet_hours: QuietHoursView | null;
+  updated_at?: string /* RFC3339 */;
+}
+/**
+ * SteeringConfigInput is the request body for PUT /api/sites/$id/steering.
+ */
+export interface SteeringConfigInput {
+  mode: string;
+  bands: string[];
+  max_moves_per_run: number /* int */;
+  ap_min_uptime_sec: number /* int */;
+  client_min_dwell_sec: number /* int */;
+  congested_util_pct: number /* float64 */;
+  congested_own_bss_pct: number /* float64 */;
+  sustained_congestion_min: number /* int */;
+  min_util_headroom_pct: number /* float64 */;
+  min_rssi_gain_db: number /* int */;
+  target_rssi_floor_dbm: number /* int */;
+  history_days: number /* int */;
+  cooldown_steps_min: number /* int */[];
+  skip_mobile_clients: boolean;
+  quiet_hours?: QuietHoursView;
+}
+/**
+ * SteeringRecommendationView is one evaluated client steering move.
+ */
+export interface SteeringRecommendationView {
+  mac: string;
+  client_name: string;
+  ip: string;
+  band: string;
+  category: string;
+  priority: number /* int */;
+  source_ap_id: string;
+  source_ap_name: string;
+  target_ap_id: string;
+  target_ap_name: string;
+  current_rssi: number /* int */;
+  target_rssi_est: number | null;
+  target_rssi_samples: number /* int */;
+  rssi_gain_db: number | null;
+  source_util_pct: number /* float64 */;
+  source_own_bss_pct: number /* float64 */;
+  target_util_pct: number /* float64 */;
+  mb_per_hr: number /* float64 */;
+  est_airtime_pct: number /* float64 */;
+  why: string;
+  can_apply: boolean;
+  cannot_apply_reason?: string;
+}
+/**
+ * SteeringSuppressedView describes a client skipped by a steering guardrail.
+ */
+export interface SteeringSuppressedView {
+  mac: string;
+  client_name: string;
+  ap_id: string;
+  ap_name: string;
+  band: string;
+  reason: string;
+  detail: string;
+}
+/**
+ * SteeringBackoffView describes a client's active cooldown or sticky state.
+ */
+export interface SteeringBackoffView {
+  mac: string;
+  client_name: string;
+  from_ap: string;
+  target_ap: string;
+  last_category?: string;
+  last_steered_at: string | null;
+  attempts: number /* int */;
+  cooldown_until: string | null;
+  sticky: boolean;
+  last_result?: string;
+  current_rssi: number | null;
+  target_rssi_est: number | null;
+  rssi_gain_db: number | null;
+}
+/**
+ * SteeringAffinityView describes one client with a configured preferred AP or
+ * non-default steering policy.
+ */
+export interface SteeringAffinityView {
+  mac: string;
+  client_name: string;
+  alias?: string;
+  notes?: string;
+  preferred_ap_id?: string;
+  preferred_ap_name?: string;
+  steering_policy?: string;
+  current_ap_id?: string;
+  current_ap_name?: string;
+  connected: boolean;
+}
+/**
+ * SteeringView is GET /api/sites/$id/steering.
+ */
+export interface SteeringView {
+  site_id: string;
+  evaluated_at: string /* RFC3339 */;
+  in_quiet_hours: boolean;
+  interval_sec: number /* int */;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  config: SteeringConfigView;
+  recommendations: SteeringRecommendationView[];
+  suppressed: SteeringSuppressedView[];
+  sticky_clients: SteeringBackoffView[];
+  affinities: SteeringAffinityView[];
+}
+/**
+ * SteeringApplyInput is the request body for POST /api/sites/$id/steering/apply.
+ */
+export interface SteeringApplyInput {
+  mac?: string;
+  mode?: string;
+}
+/**
+ * SteeringApplyItemView describes the result of one steering action.
+ */
+export interface SteeringApplyItemView {
+  mac: string;
+  name: string;
+  category: string;
+  from_ap: string;
+  target_ap: string;
+  status: string;
+  action_id?: string;
+  error?: string;
+  why?: string;
+}
+/**
+ * SteeringApplyResult is the response body for POST /api/sites/$id/steering/apply.
+ */
+export interface SteeringApplyResult {
+  site_id: string;
+  mode: string;
+  dry_run: boolean;
+  applied: SteeringApplyItemView[];
+  skipped: number /* int */;
 }
 
 //////////

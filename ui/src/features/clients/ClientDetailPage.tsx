@@ -4,11 +4,11 @@ import { Link } from '@tanstack/react-router'
 import { Ban, PencilLine, Unplug } from 'lucide-react'
 import { toast } from 'sonner'
 import type { ClientDetail, EventView } from '@/gen/api.gen'
-import { apQuery } from '@/api/queries/aps'
+import { apQuery, siteAPsQuery } from '@/api/queries/aps'
 import { clientQuery, metaOf, useBlockClient, useClientMeta, useDisconnectClient } from '@/api/queries/clients'
 import { describeError, isApiError } from '@/api/errors'
 import { Button } from '@/components/ui/button'
-import { Input, Textarea } from '@/components/ui/input'
+import { Input, Textarea, inputClass } from '@/components/ui/input'
 import { Chip } from '@/components/app/StatusChip'
 import { Identifier, Mono } from '@/components/app/identifiers'
 import { PageHeader } from '@/components/app/PageHeader'
@@ -125,31 +125,36 @@ function DisconnectAction({ siteId, mac, name, apId }: { siteId: string; mac: st
   )
 }
 
-function MetaAction({ mac, detail }: { mac: string; detail: ClientDetail }) {
+function MetaAction({ siteId, mac, detail }: { siteId: string; mac: string; detail: ClientDetail }) {
   const current = metaOf(detail)
+  const siteAPs = useQuery(siteAPsQuery(siteId))
   const [open, setOpen] = useState(false)
   const [alias, setAlias] = useState(current.alias)
   const [notes, setNotes] = useState(current.notes)
+  const [preferredAP, setPreferredAP] = useState(current.preferred_ap ?? '')
+  const [steeringPolicy, setSteeringPolicy] = useState(current.steering_policy ?? '')
   const save = useClientMeta(mac)
   useEffect(() => {
     if (open) {
       setAlias(current.alias)
       setNotes(current.notes)
+      setPreferredAP(current.preferred_ap ?? '')
+      setSteeringPolicy(current.steering_policy ?? '')
       save.reset()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
   return (
     <>
-      <Button variant="ghost" onClick={() => setOpen(true)}>
+      <Button variant="outline" onClick={() => setOpen(true)}>
         <PencilLine />
-        {current.alias ? 'Edit name' : 'Name this client'}
+        {current.alias || current.preferred_ap || current.steering_policy ? 'Edit name & steering' : 'Name & steering'}
       </Button>
       <ResponsiveDialog
         open={open}
         onOpenChange={setOpen}
-        title="Client name and notes"
-        description="Shown instead of the hostname in dismist only; the client is not changed."
+        title="Client details & steering affinity"
+        description="Stored in dismist only; controls optional soft AP affinity and steering policy."
         footer={
           <>
             <Button variant="outline" onClick={() => setOpen(false)} disabled={save.isPending}>
@@ -159,7 +164,12 @@ function MetaAction({ mac, detail }: { mac: string; detail: ClientDetail }) {
               disabled={save.isPending || [...alias].length > 64 || notes.length > 1000}
               onClick={() =>
                 save.mutate(
-                  { alias: alias.trim(), notes: notes.trim() },
+                  {
+                    alias: alias.trim(),
+                    notes: notes.trim(),
+                    preferred_ap: preferredAP,
+                    steering_policy: steeringPolicy,
+                  },
                   {
                     onSuccess: () => {
                       toast.success('Saved')
@@ -186,6 +196,54 @@ function MetaAction({ mac, detail }: { mac: string; detail: ClientDetail }) {
           </label>
           <Textarea id="client-notes" value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} />
         </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-1.5">
+            <label htmlFor="client-preferred-ap" className="text-sm font-medium">
+              Preferred AP
+            </label>
+            <select
+              id="client-preferred-ap"
+              value={preferredAP}
+              onChange={(e) => {
+                const next = e.target.value
+                setPreferredAP(next)
+                if (next && (steeringPolicy === '' || steeringPolicy === 'auto')) {
+                  setSteeringPolicy('prefer')
+                } else if (!next && (steeringPolicy === 'prefer' || steeringPolicy === 'prefer_if_stronger')) {
+                  setSteeringPolicy('')
+                }
+              }}
+              className={inputClass}
+            >
+              <option value="">None</option>
+              {(siteAPs.data ?? []).map((ap) => (
+                <option key={ap.id} value={ap.id}>
+                  {ap.name || ap.id}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="grid gap-1.5">
+            <label htmlFor="client-steering-policy" className="text-sm font-medium">
+              Steering policy
+            </label>
+            <select
+              id="client-steering-policy"
+              value={steeringPolicy}
+              onChange={(e) => setSteeringPolicy(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Auto (default)</option>
+              <option value="prefer" disabled={!preferredAP}>
+                Prefer AP
+              </option>
+              <option value="prefer_if_stronger" disabled={!preferredAP}>
+                Prefer if stronger
+              </option>
+              <option value="exempt">Exempt (never steer)</option>
+            </select>
+          </div>
+        </div>
         {save.error ? (
           <p role="alert" className="text-sm text-destructive">
             {describeError(save.error).message}
@@ -198,6 +256,7 @@ function MetaAction({ mac, detail }: { mac: string; detail: ClientDetail }) {
 
 export function ClientDetailPage({ siteId, mac }: { siteId: string; mac: string }) {
   const query = useQuery(clientQuery(mac, siteId))
+  const siteAPs = useQuery(siteAPsQuery(siteId))
   const [openEvent, setOpenEvent] = useState<EventView | null>(null)
   const detail = query.data
   const live = detail?.live ?? null
@@ -220,7 +279,7 @@ export function ClientDetailPage({ siteId, mac }: { siteId: string; mac: string 
         meta={live ? `Connected to ${live.ap_name || live.ap_id} on ${live.ssid || 'a WLAN'}` : 'Not connected right now'}
         actions={
           <>
-            <MetaAction mac={mac} detail={detail} />
+            <MetaAction siteId={siteId} mac={mac} detail={detail} />
             <BlockAction siteId={siteId} mac={mac} name={name} />
             {live ? <DisconnectAction siteId={siteId} mac={mac} name={name} apId={live.ap_id} /> : null}
           </>
@@ -230,6 +289,14 @@ export function ClientDetailPage({ siteId, mac }: { siteId: string; mac: string 
         {live ? <SignalChip signal={live.signal} rssi={live.rssi} /> : <Chip tone="idle">Not connected</Chip>}
         <PrivateBadge show={privateMac} />
         {live?.self_assigned ? <Chip tone="crit">self-assigned (DHCP failing)</Chip> : null}
+        {metaOf(detail).steering_policy === 'exempt' ? (
+          <Chip tone="idle">Steering exempt</Chip>
+        ) : metaOf(detail).preferred_ap ? (
+          <Chip tone="info">
+            Preferred AP: {siteAPs.data?.find((ap) => ap.id === metaOf(detail).preferred_ap)?.name || metaOf(detail).preferred_ap}
+            {metaOf(detail).steering_policy === 'prefer_if_stronger' ? ' (if stronger)' : ''}
+          </Chip>
+        ) : null}
       </div>
       {notes ? <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm whitespace-pre-wrap">{notes}</p> : null}
 
@@ -245,6 +312,18 @@ export function ClientDetailPage({ siteId, mac }: { siteId: string; mac: string 
               { label: 'IPv6', value: <Mono>{live?.ipv6.join(', ')}</Mono>, hidden: !live?.ipv6.length },
               { label: 'Username (802.1X)', value: detail.username, hidden: !detail.username },
               { label: 'User agent', value: <span className="text-xs break-words">{detail.user_agent}</span>, hidden: !detail.user_agent },
+              {
+                label: 'Client steering',
+                value: (() => {
+                  const m = metaOf(detail)
+                  if (m.steering_policy === 'exempt') return 'Exempt (never steer)'
+                  if (m.preferred_ap) {
+                    const apName = siteAPs.data?.find((ap) => ap.id === m.preferred_ap)?.name || m.preferred_ap
+                    return m.steering_policy === 'prefer_if_stronger' ? `Prefer ${apName} (if stronger)` : `Prefer ${apName}`
+                  }
+                  return 'Auto (default)'
+                })(),
+              },
             ]}
           />
         </Card>

@@ -39,6 +39,7 @@ const (
 	BucketSamplesHourly    = "samples_hourly"
 	BucketScans            = "scans"
 	BucketClientMeta       = "client_meta"
+	BucketSteering         = "steering"
 )
 
 var bucketNames = []string{
@@ -52,6 +53,8 @@ var bucketNames = []string{
 	BucketEvents2AP, BucketSessionsT,
 	// v1, phases 2 to 4 (created now so no later phase adds a bucket)
 	BucketConfigHistory, BucketSamplesHourly, BucketScans, BucketClientMeta,
+	// Client steering / Wi-Fi DRS (older binaries ignore unknown buckets)
+	BucketSteering,
 }
 
 // BucketNames returns every bucket this binary creates.

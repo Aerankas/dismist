@@ -27,7 +27,7 @@ function createState() {
     sessions: fx.authSessions(),
     tokens: fx.tokens(),
     blocked: new Set<string>(),
-    meta: new Map<string, { alias: string; notes: string }>(),
+    meta: new Map<string, { alias: string; notes: string; preferred_ap?: string; steering_policy?: string }>(),
     migration: { state: 'committed' as const, schema: 2, compat: 1, finalised: false },
     revision: 44,
   }
@@ -181,10 +181,16 @@ export const screenHandlers: HttpHandler[] = [
     return HttpResponse.json(mutation({ mac, blocked: op === 'block' }, `Blocked clients change on ${aps.length} APs; no WLAN restarts`, aps, dryRun))
   }),
   http.put('/api/clients/:mac/meta', async ({ params, request }) => {
-    const body = (await request.json().catch(() => ({}))) as { alias?: string; notes?: string }
+    const body = (await request.json().catch(() => ({}))) as { alias?: string; notes?: string; preferred_ap?: string; steering_policy?: string }
     const mac = normaliseMac(String(params.mac)) ?? String(params.mac)
-    state.meta.set(mac, { alias: body.alias ?? '', notes: body.notes ?? '' })
-    return HttpResponse.json({ mac, alias: body.alias ?? '', notes: body.notes ?? '' })
+    const meta = {
+      alias: body.alias ?? '',
+      notes: body.notes ?? '',
+      ...(body.preferred_ap ? { preferred_ap: body.preferred_ap } : {}),
+      ...(body.steering_policy ? { steering_policy: body.steering_policy } : {}),
+    }
+    state.meta.set(mac, meta)
+    return HttpResponse.json({ mac, ...meta })
   }),
 
   // ---- events ----
@@ -264,4 +270,47 @@ export const screenHandlers: HttpHandler[] = [
         headers: { 'Content-Type': 'application/octet-stream', 'Content-Disposition': 'attachment; filename="controller-20261114.db"' },
       }),
   ),
+
+  // ---- client steering ----
+  http.get('/api/sites/:siteId/steering', ({ params }) =>
+    HttpResponse.json({
+      site_id: String(params.siteId),
+      evaluated_at: new Date().toISOString(),
+      in_quiet_hours: false,
+      interval_sec: 60,
+      last_run_at: new Date().toISOString(),
+      next_run_at: new Date(Date.now() + 60_000).toISOString(),
+      config: {
+        mode: 'manual',
+        bands: ['2.4'],
+        max_moves_per_run: 2,
+        ap_min_uptime_sec: 300,
+        client_min_dwell_sec: 300,
+        congested_util_pct: 50,
+        congested_own_bss_pct: 25,
+        sustained_congestion_min: 10,
+        min_util_headroom_pct: 15,
+        min_rssi_gain_db: 6,
+        target_rssi_floor_dbm: -72,
+        history_days: 30,
+        cooldown_steps_min: [10, 30, 120, 360],
+        skip_mobile_clients: true,
+        quiet_hours: null,
+      },
+      recommendations: [],
+      suppressed: [],
+      sticky_clients: [],
+      affinities: [],
+    }),
+  ),
+  http.put('/api/sites/:siteId/steering', async ({ request }) => {
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
+    return HttpResponse.json({ ...body, updated_at: new Date().toISOString() })
+  }),
+  http.post('/api/sites/:siteId/steering/apply', ({ params, request }) => {
+    const dryRun = new URL(request.url).searchParams.get('dry_run') === '1'
+    return HttpResponse.json({ site_id: String(params.siteId), mode: 'manual', dry_run: dryRun, applied: [], skipped: 0 })
+  }),
+  http.delete('/api/sites/:siteId/steering/backoff/:mac', ({ params }) => HttpResponse.json({ mac: String(params.mac), status: 'reset' })),
+  http.post('/api/sites/:siteId/steering/backoff/reset', ({ params }) => HttpResponse.json({ site_id: String(params.siteId), status: 'reset' })),
 ]

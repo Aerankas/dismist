@@ -38,6 +38,8 @@ type Config struct {
 	Planner Planner
 	// ClientMeta is the client_meta bucket (phase 4).
 	ClientMeta ClientMetaStore
+	// Steering is the runtime client steering (Wi-Fi DRS) engine.
+	Steering SteeringBackend
 	// LastKnown returns an AP's persisted ap_status record (any JSON value
 	// with the model.APStatusRecord keys), used while the AP is offline.
 	LastKnown func(apID string) (any, bool)
@@ -177,6 +179,15 @@ type ClientMetaStore interface {
 	Get(mac string) (api.ClientMeta, bool, error)
 	Put(meta api.ClientMeta) error
 	All() (map[string]api.ClientMeta, error)
+}
+
+// SteeringBackend exposes runtime client steering (Wi-Fi DRS) to the HTTP API.
+type SteeringBackend interface {
+	View(siteID string) (api.SteeringView, error)
+	PutConfig(siteID string, input api.SteeringConfigInput) (api.SteeringConfigView, error)
+	Apply(siteID string, input api.SteeringApplyInput, dryRun bool, actorLabel string) (api.SteeringApplyResult, error)
+	ResetBackoff(siteID, mac string) error
+	ResetAllBackoffs(siteID string) error
 }
 
 // APCommand is one ap-cmd-rx command (design §5.6). The 0.15 ep-control

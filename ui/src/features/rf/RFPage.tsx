@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 import { channelChips, fallbackChoices, POWER_WARN, remapChannels, WIDTHS } from './channels'
 import { BAND_KEY, rfSchema, toRFForm, toRFInput, type RFForm } from './form'
 import { PlanDialog, PlanTable } from './Plan'
+import { SteeringSection } from './Steering'
 
 // Site RF profile and channel plan (design §3.10).
 
@@ -133,6 +134,8 @@ function RFContent({ siteId, view }: { siteId: string; view: RFProfileView }) {
         </div>
         <PlanTable siteId={siteId} rows={view.plan} />
       </section>
+
+      <SteeringSection siteId={siteId} readOnly={context.readOnly} />
 
       <section aria-labelledby="rf-recs-heading" className="grid gap-3">
         <h2 id="rf-recs-heading" className="text-lg font-semibold">

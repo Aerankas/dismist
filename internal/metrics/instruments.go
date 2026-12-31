@@ -28,8 +28,9 @@ type Instruments struct {
 	streamUpdates     atomic.Uint64
 	loginFailures     atomic.Uint64
 
-	requests *prometheus.CounterVec
-	duration *prometheus.HistogramVec
+	requests        *prometheus.CounterVec
+	duration        *prometheus.HistogramVec
+	steeringActions *prometheus.CounterVec
 
 	tlsDesc, observationDesc, dnsDesc       *prometheus.Desc
 	streamsDesc, updatesDesc, loginFailDesc *prometheus.Desc
@@ -57,6 +58,10 @@ func NewInstruments() *Instruments {
 			Help:    "Operator UI and API request duration by route (the SSE stream route is not timed).",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"route"}),
+		steeringActions: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "dismist_steering_actions_total",
+			Help: "Client steering actions and outcomes by site, mode (manual, auto), category, and result (accepted, landed, returned, error).",
+		}, []string{"site", "mode", "category", "result"}),
 		tlsDesc:         prometheus.NewDesc("dismist_ap_tls_handshake_errors_total", "Failed TLS handshakes on the AP WSS listener by reason: client_rejected (usually an AP that does not trust the served chain), closed (health checks, scans) or protocol.", []string{"reason"}, nil),
 		observationDesc: prometheus.NewDesc("dismist_store_observation_errors_total", "AP observations (history samples, events, client sessions) the controller could not write to its database.", nil, nil),
 		dnsDesc:         prometheus.NewDesc("dismist_dns_queries_total", "AP DNS queries by result: override (answered with the controller address), forwarded, refused (not a registered AP) or error.", []string{"result"}, nil),
@@ -73,6 +78,7 @@ func (i *Instruments) Describe(ch chan<- *prometheus.Desc) {
 	}
 	i.requests.Describe(ch)
 	i.duration.Describe(ch)
+	i.steeringActions.Describe(ch)
 }
 
 // Collect implements prometheus.Collector.
@@ -89,6 +95,14 @@ func (i *Instruments) Collect(ch chan<- prometheus.Metric) {
 	counter(ch, i.loginFailDesc, float64(i.loginFailures.Load()))
 	i.requests.Collect(ch)
 	i.duration.Collect(ch)
+	i.steeringActions.Collect(ch)
+}
+
+// SteeringAction increments dismist_steering_actions_total.
+func (i *Instruments) SteeringAction(site, mode, category, result string) {
+	if i != nil && i.steeringActions != nil {
+		i.steeringActions.WithLabelValues(site, mode, category, result).Inc()
+	}
 }
 
 // ObservationError counts one failed observation write.

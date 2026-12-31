@@ -26,6 +26,7 @@ import (
 	"github.com/nicko170/dismist/internal/metrics"
 	"github.com/nicko170/dismist/internal/migrate"
 	"github.com/nicko170/dismist/internal/model"
+	"github.com/nicko170/dismist/internal/steering"
 	"github.com/nicko170/dismist/internal/protocol"
 	"github.com/nicko170/dismist/internal/proxytrust"
 )
@@ -328,6 +329,8 @@ func main() {
 	backupScheduler := newBackupScheduler(store, *backups, backupWarning(store))
 	builtVersion, builtCommit := buildVersion()
 	migrations := newMigrationRunner(store, base, os.TempDir(), splitList(*acceptLocalFiles))
+	steeringSvc := steering.NewService(store, steeringObserver{store: store, manager: manager}, steeringDispatcher{manager: manager})
+	steeringSvc.OnAction = instruments.SteeringAction
 	operatorAPI = httpapi.NewWithManager(store, manager, base, *apID, advertisedIP, *uiHost).UseMutationLock(mutationLock).UseSystem(httpapi.SystemInfo{
 		Version: builtVersion, Commit: builtCommit, StartedAt: startedAt, Ready: ready.Ready,
 		APURL: *apURL, WSSListen: listener.Addr().String(), Chain: certificate.Certificate, ExtraCAs: apCAs,
@@ -336,7 +339,7 @@ func main() {
 		Backups:   backupScheduler,
 		Migration: func() api.MigrationView { return migrationView(store) },
 		Retention: retention.Describe(),
-	}).UseConfig(withRegistry(apiBackends(store, migrations))).UseCommands(apCommands{manager: manager}).
+	}).UseConfig(withRegistry(apiBackends(store, migrations, steeringBackend{svc: steeringSvc}))).UseCommands(apCommands{manager: manager}).
 		UsePushEvents().UseDefaultFeatures(defaultFeatures).UseLegacyUI(*legacyUI)
 	uiHandler, err := operatorGate(*adminTokenFile, operatorAPI, gateOptions{tokens: store.Tokens(), sessions: store.Sessions()})
 	if err != nil {
@@ -346,7 +349,7 @@ func main() {
 	log.Printf("UI API listening on %s", uiListener.Addr())
 	metricsServer, err := startMetrics(metricsFlags, metrics.Options{
 		Store: store, Manager: manager, StoreSchema: storeSchema(store), CompileStatus: compileStatus(manager),
-		Instruments: instruments, Backups: backupMetrics(backupScheduler),
+		Instruments: instruments, Backups: backupMetrics(backupScheduler), Steering: steeringMetrics(steeringSvc),
 	})
 	if err != nil {
 		log.Fatalf("start metrics listener: %v", err)
@@ -365,6 +368,7 @@ func main() {
 	defer stopBackground()
 	go operatorAPI.RunLocateExpiry(backgroundCtx, 15*time.Second)
 	go operatorAPI.RunSchedules(backgroundCtx, time.Minute)
+	go steeringSvc.Run(backgroundCtx, time.Minute)
 	go store.RunRetention(backgroundCtx, retention, model.DefaultRetentionInterval, func(result model.PruneResult, err error) {
 		if err != nil {
 			log.Printf("history retention: %v", err)

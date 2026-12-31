@@ -92,10 +92,12 @@ type Options struct {
 	// (CertificateSeries).
 	Certificates []Certificate
 	// StoreUsage reports the database size and free space; MigrationState
-	// meta.migration_state's state; Backups the scheduled backup state.
+	// meta.migration_state's state; Backups the scheduled backup state;
+	// Steering the last client steering evaluation per site.
 	StoreUsage     func() (StoreUsage, bool)
 	MigrationState func() (string, bool)
 	Backups        func() (BackupStatus, bool)
+	Steering       func() []SteeringSiteMetrics
 	// Instruments are the listener and UI counters; nil leaves out the TLS,
 	// DNS, observation, HTTP and UI series.
 	Instruments *Instruments

@@ -23,6 +23,7 @@ export const keys = {
   siteNewEvents: (id: string) => ['site', id, 'events-new'] as const,
   siteNetworks: (id: string) => ['site', id, 'networks'] as const,
   siteRF: (id: string) => ['site', id, 'rf'] as const,
+  siteSteering: (id: string) => ['site', id, 'steering'] as const,
   siteChanges: (id: string) => ['site', id, 'changes'] as const,
   /** One change record; under siteChanges so a new revision refreshes both. */
   siteChange: (id: string, rev: number | string) => ['site', id, 'changes', String(rev)] as const,

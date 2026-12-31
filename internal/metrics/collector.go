@@ -25,6 +25,7 @@ type collector struct {
 	storeUsage    func() (StoreUsage, bool)
 	migration     func() (string, bool)
 	backups       func() (BackupStatus, bool)
+	steering      func() []SteeringSiteMetrics
 	build         BuildInfo
 	certificates  []Certificate
 	now           func() time.Time
@@ -45,8 +46,9 @@ type collector struct {
 	telemetry telemetryFamilies
 	radio     radioFamilies
 	wlan      wlanFamilies
-	client    clientFamilies
-	control   controllerFamilies
+	client      clientFamilies
+	control     controllerFamilies
+	steeringFam steeringFamilies
 }
 
 // Session is the part of a registered AP session the collector reads;
@@ -120,6 +122,7 @@ func newCollector(options Options) *collector {
 		storeUsage:    options.StoreUsage,
 		migration:     options.MigrationState,
 		backups:       options.Backups,
+		steering:      options.Steering,
 		build:         options.Build,
 		certificates:  options.Certificates,
 		now:           options.Now,
@@ -180,6 +183,7 @@ func newCollector(options Options) *collector {
 	c.wlan = newWLANFamilies(c)
 	c.client = newClientFamilies(c)
 	c.control = newControllerFamilies(c)
+	c.steeringFam = newSteeringFamilies(c)
 	return c
 }
 
@@ -306,6 +310,7 @@ func (c *collector) Collect(ch chan<- prometheus.Metric) {
 	}
 	c.collectPerClient(ch, perClient)
 	c.collectController(ch)
+	c.collectSteering(ch)
 }
 
 // telemetryFresh reports whether an AP's telemetry series may be exported:

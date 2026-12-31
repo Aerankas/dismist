@@ -46,6 +46,7 @@ func TestRulesAndDashboardsUseEmittedMetrics(t *testing.T) {
 	store, sessions := fixture(t)
 	instruments := NewInstruments()
 	instruments.HTTP(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/aps", nil))
+	instruments.SteeringAction("site-1", "auto", "AFFINITY", "accepted")
 	c := testCollector(store, sessions, Options{
 		StoreSchema:    func() (int, int, bool) { return 1, 1, true },
 		CompileStatus:  func() map[string]CompileStatus { return map[string]CompileStatus{} },
@@ -57,6 +58,14 @@ func TestRulesAndDashboardsUseEmittedMetrics(t *testing.T) {
 		StoreUsage:     func() (StoreUsage, bool) { return StoreUsage{SizeBytes: 1, FreeBytes: 1, HasFree: true}, true },
 		MigrationState: func() (string, bool) { return "committed", true },
 		Backups:        func() (BackupStatus, bool) { return BackupStatus{LastSuccess: fixtureNow}, true },
+		Steering: func() []SteeringSiteMetrics {
+			return []SteeringSiteMetrics{{
+				SiteID:          "site-1",
+				Recommendations: map[string]int{"AFFINITY": 1},
+				Suppressed:      map[string]int{"exempt": 1},
+				StickyClients:   0,
+			}}
+		},
 	})
 	registry := prometheus.NewPedanticRegistry()
 	registry.MustRegister(c, instruments)

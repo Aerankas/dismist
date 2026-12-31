@@ -8,8 +8,13 @@ import { isPrivateMac, normaliseMac } from '@/lib/mac'
 // refreshed every 10 s while the page is visible; recent sessions from the
 // time-ordered index. Filters apply client-side to the one response.
 
-/** Client metadata (phase 4, `PUT /api/clients/$mac/meta`). */
-export type ClientMeta = { alias: string; notes: string }
+/** Client metadata (phase 4, extended with client steering affinity). */
+export type ClientMeta = {
+  alias: string
+  notes: string
+  preferred_ap?: string
+  steering_policy?: string
+}
 
 const str = (value: unknown, fallback = ''): string => (typeof value === 'string' ? value : fallback)
 const num = (value: unknown, fallback = 0): number => (typeof value === 'number' && Number.isFinite(value) ? value : fallback)
@@ -129,7 +134,15 @@ export function normaliseClientDetail(body: unknown): ClientDetail {
     next_before: typeof row.next_before === 'string' ? row.next_before : null,
     meta:
       row.meta && typeof row.meta === 'object'
-        ? { mac: str((row.meta as Record<string, unknown>).mac), alias: str((row.meta as Record<string, unknown>).alias), notes: str((row.meta as Record<string, unknown>).notes) }
+        ? (() => {
+            const m = row.meta as Record<string, unknown>
+            const out: NonNullable<ClientDetail['meta']> = { mac: str(m.mac), alias: str(m.alias), notes: str(m.notes) }
+            const pref = str(m.preferred_ap)
+            const pol = str(m.steering_policy)
+            if (pref) out.preferred_ap = pref
+            if (pol) out.steering_policy = pol
+            return out
+          })()
         : null,
   }
 }
@@ -144,10 +157,16 @@ export const clientQuery = (mac: string, siteId?: string) =>
     refetchInterval: 10_000,
   })
 
-/** Client meta (alias, notes; phase 4): ClientDetail.meta, null when none is stored. */
+/** Client meta (alias, notes, steering affinity): ClientDetail.meta, null when none is stored. */
 export function metaOf(detail: ClientDetail | undefined): ClientMeta {
   const stored = detail?.meta
-  return { alias: stored?.alias ?? detail?.live?.alias ?? '', notes: stored?.notes ?? '' }
+  const out: ClientMeta = {
+    alias: stored?.alias ?? detail?.live?.alias ?? '',
+    notes: stored?.notes ?? '',
+  }
+  if (stored?.preferred_ap) out.preferred_ap = stored.preferred_ap
+  if (stored?.steering_policy) out.steering_policy = stored.steering_policy
+  return out
 }
 
 /** POST …/clients/$mac/block|unblock: a config change (site blocked clients), so dry run first. */
@@ -184,7 +203,7 @@ export function useClientMeta(mac: string) {
     mutationFn: (meta: ClientMeta) => api.put<unknown>(`/api/clients/${encodeURIComponent(mac)}/meta`, meta),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: keys.client(mac) })
-      void qc.invalidateQueries({ queryKey: ['site'], predicate: (q) => q.queryKey[2] === 'clients' })
+      void qc.invalidateQueries({ queryKey: ['site'], predicate: (q) => q.queryKey[2] === 'clients' || q.queryKey[2] === 'steering' })
     },
   })
 }

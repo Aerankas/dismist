@@ -426,7 +426,7 @@ func (s *Server) disconnectClient(writer http.ResponseWriter, request *http.Requ
 	respond(writer, http.StatusOK, api.ActionResult{Action: "disconnect", State: "accepted", ActionID: id, Via: "ap-cmd-rx"})
 }
 
-// putClientMeta serves PUT /api/clients/$mac/meta {alias, notes} (phase 4).
+// putClientMeta serves PUT /api/clients/$mac/meta {alias, notes, preferred_ap, steering_policy}.
 func (s *Server) putClientMeta(writer http.ResponseWriter, request *http.Request, p params) {
 	if s.config.ClientMeta == nil {
 		writeAPIError(writer, newError(http.StatusNotImplemented, api.ErrorCodeUnavailable, "client aliases are not available in this build"))
@@ -443,6 +443,8 @@ func (s *Server) putClientMeta(writer http.ResponseWriter, request *http.Request
 		return
 	}
 	input.Alias = strings.TrimSpace(input.Alias)
+	input.PreferredAP = strings.TrimSpace(input.PreferredAP)
+	input.SteeringPolicy = strings.ToLower(strings.TrimSpace(input.SteeringPolicy))
 	if len(input.Alias) > 64 {
 		writeAPIError(writer, invalidField("alias", "alias must be at most 64 characters"))
 		return
@@ -451,10 +453,43 @@ func (s *Server) putClientMeta(writer http.ResponseWriter, request *http.Request
 		writeAPIError(writer, invalidField("notes", "notes must be at most 2000 characters"))
 		return
 	}
-	meta := api.ClientMeta{MAC: mac, Alias: input.Alias, Notes: input.Notes}
+	if len(input.PreferredAP) > model.MaxClientPreferredAP {
+		writeAPIError(writer, invalidField("preferred_ap", "preferred_ap must be at most 64 characters"))
+		return
+	}
+	if !model.ValidSteeringPolicy(input.SteeringPolicy) {
+		writeAPIError(writer, invalidField("steering_policy", "steering_policy must be auto, prefer, prefer_if_stronger, or exempt"))
+		return
+	}
+	if (input.SteeringPolicy == model.SteeringPolicyPrefer || input.SteeringPolicy == model.SteeringPolicyPreferIfStronger) && input.PreferredAP == "" {
+		writeAPIError(writer, invalidField("preferred_ap", "preferred_ap is required for prefer and prefer_if_stronger policies"))
+		return
+	}
+	if input.PreferredAP != "" {
+		state := s.store.Snapshot()
+		canonicalAP := ""
+		for _, ap := range state.APs {
+			if ap.ID == input.PreferredAP || strings.EqualFold(ap.ID, input.PreferredAP) || strings.EqualFold(ap.Name, input.PreferredAP) {
+				canonicalAP = ap.ID
+				break
+			}
+		}
+		if canonicalAP == "" {
+			writeAPIError(writer, invalidField("preferred_ap", "unknown access point"))
+			return
+		}
+		input.PreferredAP = canonicalAP
+	}
+	meta := api.ClientMeta{
+		MAC:            mac,
+		Alias:          input.Alias,
+		Notes:          input.Notes,
+		PreferredAP:    input.PreferredAP,
+		SteeringPolicy: input.SteeringPolicy,
+	}
 	if err := s.config.ClientMeta.Put(meta); err != nil {
 		log.Printf("client meta %s: %v", mac, err)
-		writeAPIError(writer, internalError("cannot save the client's alias"))
+		writeAPIError(writer, internalError("cannot save the client's metadata"))
 		return
 	}
 	respond(writer, http.StatusOK, meta)

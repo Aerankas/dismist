@@ -25,7 +25,7 @@ import (
 // workstream B's controller sessions.
 
 // apiBackends returns the API's typed-config layer over store.
-func apiBackends(store *model.BoltStore, migrations httpapi.MigrationRunner) httpapi.Config {
+func apiBackends(store *model.BoltStore, migrations httpapi.MigrationRunner, steeringBackend httpapi.SteeringBackend) httpapi.Config {
 	return httpapi.Config{
 		History:         historyLog{store: store},
 		Restorer:        restorer{},
@@ -34,6 +34,7 @@ func apiBackends(store *model.BoltStore, migrations httpapi.MigrationRunner) htt
 		Expert:          expertPolicy{},
 		Planner:         planner{store: store},
 		ClientMeta:      clientMeta{store: store.ClientMeta()},
+		Steering:        steeringBackend,
 		LastKnown: func(apID string) (any, bool) {
 			record, err := store.APStatus().Get(apID)
 			if err != nil {
@@ -452,11 +453,17 @@ type clientMeta struct{ store *model.ClientMetaStore }
 
 func (c clientMeta) Get(mac string) (api.ClientMeta, bool, error) {
 	meta, found, err := c.store.Get(mac)
-	return api.ClientMeta{MAC: mac, Alias: meta.Alias, Notes: meta.Notes}, found, err
+	return api.ClientMeta{MAC: mac, Alias: meta.Alias, Notes: meta.Notes, PreferredAP: meta.PreferredAP, SteeringPolicy: meta.SteeringPolicy}, found, err
 }
 
 func (c clientMeta) Put(meta api.ClientMeta) error {
-	return c.store.Put(meta.MAC, model.ClientMeta{Alias: meta.Alias, Notes: meta.Notes, UpdatedAt: time.Now().UTC()})
+	return c.store.Put(meta.MAC, model.ClientMeta{
+		Alias:          meta.Alias,
+		Notes:          meta.Notes,
+		PreferredAP:    meta.PreferredAP,
+		SteeringPolicy: meta.SteeringPolicy,
+		UpdatedAt:      time.Now().UTC(),
+	})
 }
 
 func (c clientMeta) All() (map[string]api.ClientMeta, error) {
@@ -466,7 +473,14 @@ func (c clientMeta) All() (map[string]api.ClientMeta, error) {
 	}
 	result := make(map[string]api.ClientMeta, len(all))
 	for mac, meta := range all {
-		result[mac] = api.ClientMeta{MAC: mac, Alias: meta.Alias, Notes: meta.Notes}
+		dashed := strings.ReplaceAll(mac, ":", "-")
+		result[dashed] = api.ClientMeta{
+			MAC:            dashed,
+			Alias:          meta.Alias,
+			Notes:          meta.Notes,
+			PreferredAP:    meta.PreferredAP,
+			SteeringPolicy: meta.SteeringPolicy,
+		}
 	}
 	return result, nil
 }

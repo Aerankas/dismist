@@ -28,6 +28,7 @@ export const EVENT_KINDS = [
   'system',
   'backup',
   'pace',
+  'steering',
 ] as const
 /** Kinds the server may send that the filter does not offer, still valid in a URL. */
 export const EVENT_KINDS_EXTRA = ['dns_server', 'dns_latency', 'gtk_rekey', 'radar'] as const

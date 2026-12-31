@@ -9,19 +9,40 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-// ClientMeta is the operator's alias and notes for one client MAC (phase
-// 4, design §4.1 client_meta).
+// ClientMeta is the operator's alias, notes, and optional steering affinity
+// for one client MAC (phase 4, design §4.1 client_meta).
 type ClientMeta struct {
-	Alias     string    `json:"alias,omitempty"`
-	Notes     string    `json:"notes,omitempty"`
-	UpdatedAt time.Time `json:"updated_at,omitzero"`
+	Alias          string    `json:"alias,omitempty"`
+	Notes          string    `json:"notes,omitempty"`
+	PreferredAP    string    `json:"preferred_ap,omitempty"`
+	SteeringPolicy string    `json:"steering_policy,omitempty"`
+	UpdatedAt      time.Time `json:"updated_at,omitzero"`
 }
 
 // Client meta limits.
 const (
-	MaxClientAlias = 64
-	MaxClientNotes = 2048
+	MaxClientAlias       = 64
+	MaxClientNotes       = 2048
+	MaxClientPreferredAP = 64
 )
+
+// Client steering policies.
+const (
+	SteeringPolicyAuto             = "auto"
+	SteeringPolicyPrefer           = "prefer"
+	SteeringPolicyPreferIfStronger = "prefer_if_stronger"
+	SteeringPolicyExempt           = "exempt"
+)
+
+// ValidSteeringPolicy reports whether policy is empty (default auto) or one
+// of the supported client steering policies.
+func ValidSteeringPolicy(policy string) bool {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case "", SteeringPolicyAuto, SteeringPolicyPrefer, SteeringPolicyPreferIfStronger, SteeringPolicyExempt:
+		return true
+	}
+	return false
+}
 
 // ClientMetaStore reads and writes client_meta.
 type ClientMetaStore struct{ db *bolt.DB }
@@ -48,10 +69,18 @@ func (c *ClientMetaStore) Get(mac string) (ClientMeta, bool, error) {
 	return meta, found, err
 }
 
-// Put stores a client's meta; an empty alias and notes delete it.
+// Put stores a client's meta; deleting it only when every field is empty.
 func (c *ClientMetaStore) Put(mac string, meta ClientMeta) error {
+	meta.PreferredAP = strings.TrimSpace(meta.PreferredAP)
+	meta.SteeringPolicy = strings.ToLower(strings.TrimSpace(meta.SteeringPolicy))
 	if len(meta.Alias) > MaxClientAlias || len(meta.Notes) > MaxClientNotes {
 		return errors.New("client alias or notes too long")
+	}
+	if len(meta.PreferredAP) > MaxClientPreferredAP {
+		return errors.New("client preferred AP too long")
+	}
+	if !ValidSteeringPolicy(meta.SteeringPolicy) {
+		return errors.New("invalid client steering policy")
 	}
 	key := clientMetaKey(mac)
 	if len(key) == 0 {
@@ -59,7 +88,7 @@ func (c *ClientMetaStore) Put(mac string, meta ClientMeta) error {
 	}
 	return c.db.Update(func(tx *bolt.Tx) error {
 		bucket := tx.Bucket([]byte(BucketClientMeta))
-		if meta.Alias == "" && meta.Notes == "" {
+		if meta.Alias == "" && meta.Notes == "" && meta.PreferredAP == "" && meta.SteeringPolicy == "" {
 			return bucket.Delete(key)
 		}
 		if meta.UpdatedAt.IsZero() {

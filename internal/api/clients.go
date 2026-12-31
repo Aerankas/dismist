@@ -101,15 +101,20 @@ type ClientList = []ClientView
 // client sessions that ended in the last 24 hours, newest first.
 type SessionList = []SessionView
 
-// ClientMetaInput is PUT /api/clients/$mac/meta (phase 4).
+// ClientMetaInput is PUT /api/clients/$mac/meta (phase 4, extended with
+// optional client steering affinity fields).
 type ClientMetaInput struct {
-	Alias string `json:"alias"`
-	Notes string `json:"notes"`
+	Alias          string `json:"alias"`
+	Notes          string `json:"notes"`
+	PreferredAP    string `json:"preferred_ap,omitempty"`
+	SteeringPolicy string `json:"steering_policy,omitempty"`
 }
 
-// ClientMeta is a client's alias and notes.
+// ClientMeta is a client's alias, notes, and optional steering affinity.
 type ClientMeta struct {
-	MAC   string `json:"mac"`
-	Alias string `json:"alias"`
-	Notes string `json:"notes"`
+	MAC            string `json:"mac"`
+	Alias          string `json:"alias"`
+	Notes          string `json:"notes"`
+	PreferredAP    string `json:"preferred_ap,omitempty"`
+	SteeringPolicy string `json:"steering_policy,omitempty"`
 }
