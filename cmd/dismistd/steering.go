@@ -258,6 +258,23 @@ func (d steeringDispatcher) Disconnect(apID, mac, reason string) (string, error)
 	return fmt.Sprintf("disconnect-%d", res.At.UnixNano()), nil
 }
 
+func (d steeringDispatcher) Fence(apID, mac string, duration time.Duration, reason string) error {
+	srv, ok := d.manager.Server(apID)
+	if !ok || srv == nil {
+		return httpapi.ErrCommandUnsupported
+	}
+	return srv.FenceClient(mac, duration, reason)
+}
+
+func (d steeringDispatcher) Unfence(apID, mac string) error {
+	srv, ok := d.manager.Server(apID)
+	if !ok || srv == nil {
+		return nil
+	}
+	srv.UnfenceClient(mac)
+	return nil
+}
+
 type steeringBackend struct {
 	svc *steering.Service
 }
@@ -275,9 +292,12 @@ func toAPISteeringConfig(cfg model.SteeringConfig) api.SteeringConfigView {
 		MinUtilHeadroomPct:     cfg.MinUtilHeadroomPct,
 		MinRSSIGainDB:          cfg.MinRSSIGainDB,
 		TargetRSSIFloorDBm:     cfg.TargetRSSIFloorDBm,
-		HistoryDays:            cfg.HistoryDays,
-		CooldownStepsMin:       append([]int(nil), cfg.CooldownStepsMin...),
-		SkipMobileClients:      cfg.SkipMobileClients,
+		HistoryDays:               cfg.HistoryDays,
+		CooldownStepsMin:          append([]int(nil), cfg.CooldownStepsMin...),
+		SkipMobileClients:         cfg.SkipMobileClients,
+		SignalWinRSSIThresholdDBm: cfg.SignalWinRSSIThresholdDBm,
+		SoftFenceEnabled:          cfg.SoftFenceEnabled,
+		SoftFenceSec:              cfg.SoftFenceSec,
 	}
 	if cfg.QuietHours != nil {
 		view.QuietHours = &api.QuietHoursView{
@@ -456,9 +476,12 @@ func (b steeringBackend) PutConfig(siteID string, input api.SteeringConfigInput)
 		MinUtilHeadroomPct:     input.MinUtilHeadroomPct,
 		MinRSSIGainDB:          input.MinRSSIGainDB,
 		TargetRSSIFloorDBm:     input.TargetRSSIFloorDBm,
-		HistoryDays:            input.HistoryDays,
-		CooldownStepsMin:       input.CooldownStepsMin,
-		SkipMobileClients:      input.SkipMobileClients,
+		HistoryDays:               input.HistoryDays,
+		CooldownStepsMin:          input.CooldownStepsMin,
+		SkipMobileClients:         input.SkipMobileClients,
+		SignalWinRSSIThresholdDBm: input.SignalWinRSSIThresholdDBm,
+		SoftFenceEnabled:          input.SoftFenceEnabled,
+		SoftFenceSec:              input.SoftFenceSec,
 	}
 	if input.QuietHours != nil {
 		cfg.QuietHours = &model.QuietHours{

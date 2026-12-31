@@ -113,6 +113,9 @@ function toConfigInput(cfg: SteeringConfigView, patch: Partial<SteeringConfigInp
     history_days: cfg.history_days,
     cooldown_steps_min: [...cfg.cooldown_steps_min],
     skip_mobile_clients: cfg.skip_mobile_clients,
+    signal_win_rssi_threshold_dbm: cfg.signal_win_rssi_threshold_dbm,
+    soft_fence_enabled: cfg.soft_fence_enabled,
+    soft_fence_sec: cfg.soft_fence_sec,
     quiet_hours: cfg.quiet_hours ? { ...cfg.quiet_hours } : undefined,
     ...patch,
   }
@@ -127,8 +130,11 @@ interface SettingsDraft {
   congestedUtil: string
   sustainedMin: string
   minGain: string
+  signalWinMaxRssi: string
   rssiFloor: string
   skipMobile: boolean
+  softFenceEnabled: boolean
+  softFenceSec: string
   qhEnabled: boolean
   qhStart: string
   qhEnd: string
@@ -142,8 +148,11 @@ function draftFromCfg(cfg: SteeringConfigView): SettingsDraft {
     congestedUtil: String(cfg.congested_util_pct),
     sustainedMin: String(cfg.sustained_congestion_min),
     minGain: String(cfg.min_rssi_gain_db),
+    signalWinMaxRssi: String(cfg.signal_win_rssi_threshold_dbm),
     rssiFloor: String(cfg.target_rssi_floor_dbm),
     skipMobile: cfg.skip_mobile_clients,
+    softFenceEnabled: cfg.soft_fence_enabled,
+    softFenceSec: String(cfg.soft_fence_sec),
     qhEnabled: Boolean(cfg.quiet_hours?.enabled),
     qhStart: cfg.quiet_hours?.start ?? '22:00',
     qhEnd: cfg.quiet_hours?.end ?? '07:00',
@@ -849,7 +858,22 @@ function SteeringSettingsPanel({
   onDraftChange: (next: SettingsDraft) => void
   onSave: (body: SteeringConfigInput) => void
 }) {
-  const { bands, maxMoves, clientDwell, congestedUtil, sustainedMin, minGain, rssiFloor, skipMobile, qhEnabled, qhStart, qhEnd } = draft
+  const {
+    bands,
+    maxMoves,
+    clientDwell,
+    congestedUtil,
+    sustainedMin,
+    minGain,
+    signalWinMaxRssi,
+    rssiFloor,
+    skipMobile,
+    softFenceEnabled,
+    softFenceSec,
+    qhEnabled,
+    qhStart,
+    qhEnd,
+  } = draft
   const update = (patch: Partial<SettingsDraft>) => onDraftChange({ ...draft, ...patch })
 
   const toggleBand = (band: string) => {
@@ -862,7 +886,9 @@ function SteeringSettingsPanel({
   const parsedCongestedUtil = parseBoundedNumber(congestedUtil, 1, 100)
   const parsedSustainedMin = parseBoundedNumber(sustainedMin, 0, 120, true)
   const parsedMinGain = parseBoundedNumber(minGain, 1, 40, true)
+  const parsedSignalWinMaxRssi = parseBoundedNumber(signalWinMaxRssi, -95, -30, true)
   const parsedRssiFloor = parseBoundedNumber(rssiFloor, -95, -30, true)
+  const parsedSoftFenceSec = parseBoundedNumber(softFenceSec, 15, 120, true)
 
   const validationError =
     parsedMaxMoves === null
@@ -875,11 +901,15 @@ function SteeringSettingsPanel({
             ? 'Sustained window (min) must be a whole number between 0 and 120.'
             : parsedMinGain === null
               ? 'Min RSSI gain (dB) must be a whole number between 1 and 40.'
-              : parsedRssiFloor === null
-                ? 'Target RSSI floor (dBm) must be a whole number between -95 and -30.'
-                : qhEnabled && (!HHMM_RE.test(qhStart.trim()) || !HHMM_RE.test(qhEnd.trim()) || qhStart.trim() === qhEnd.trim())
-                  ? 'Quiet hours require distinct HH:MM start and end times.'
-                  : null
+              : parsedSignalWinMaxRssi === null
+                ? 'Signal win max RSSI (dBm) must be a whole number between -95 and -30.'
+                : parsedRssiFloor === null
+                  ? 'Target RSSI floor (dBm) must be a whole number between -95 and -30.'
+                  : parsedSoftFenceSec === null
+                    ? 'Fence duration (s) must be a whole number between 15 and 120.'
+                    : qhEnabled && (!HHMM_RE.test(qhStart.trim()) || !HHMM_RE.test(qhEnd.trim()) || qhStart.trim() === qhEnd.trim())
+                      ? 'Quiet hours require distinct HH:MM start and end times.'
+                      : null
 
   return (
     <Section
@@ -887,7 +917,7 @@ function SteeringSettingsPanel({
       title="Settings & quiet hours"
       collapsible
       defaultOpen={false}
-      summary={`${cfg.bands.map((b) => `${b} GHz`).join(', ')} · max ${cfg.max_moves_per_run}/run · dwell ${cfg.client_min_dwell_sec}s${cfg.skip_mobile_clients ? ' · skip mobile' : ''} · ${cfg.quiet_hours?.enabled ? `quiet ${cfg.quiet_hours.start}–${cfg.quiet_hours.end}` : 'no quiet hours'}`}
+      summary={`${cfg.bands.map((b) => `${b} GHz`).join(', ')} · max ${cfg.max_moves_per_run}/run · dwell ${cfg.client_min_dwell_sec}s${cfg.skip_mobile_clients ? ' · skip mobile' : ''}${cfg.soft_fence_enabled ? ` · soft fence ${cfg.soft_fence_sec}s` : ''} · ${cfg.quiet_hours?.enabled ? `quiet ${cfg.quiet_hours.start}–${cfg.quiet_hours.end}` : 'no quiet hours'}`}
     >
       <div className="grid gap-4 text-sm">
         <div className="flex flex-wrap items-center gap-3">
@@ -999,6 +1029,23 @@ function SteeringSettingsPanel({
           </div>
           <div className="grid gap-1">
             <FieldLabel
+              htmlFor="steering-signal-win-max-rssi"
+              label="Signal win max RSSI (dBm)"
+              tip="Only trigger Signal win moves when a client's current signal is at or worse than this threshold (default -67 dBm). Does not limit Preferred AP affinity or Airtime balance congestion moves."
+            />
+            <Input
+              id="steering-signal-win-max-rssi"
+              type="number"
+              min={-95}
+              max={-30}
+              value={signalWinMaxRssi}
+              disabled={readOnly}
+              aria-invalid={parsedSignalWinMaxRssi === null}
+              onChange={(e) => update({ signalWinMaxRssi: e.target.value })}
+            />
+          </div>
+          <div className="grid gap-1">
+            <FieldLabel
               htmlFor="steering-rssi-floor"
               label="Target RSSI floor (dBm)"
               tip="Weakest acceptable historical signal on a peer AP when offloading talkers during airtime balancing."
@@ -1025,6 +1072,38 @@ function SteeringSettingsPanel({
             label="About skip mobile clients"
             text="Automatically skips devices that show >=20 dB same-AP RSSI swings across 5+ sessions or use a randomized (private) MAC on 5 GHz (ac/ax/be). Explicit Preferred AP affinities still override this."
           />
+        </div>
+
+        <div className="grid gap-2 rounded-md border p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 font-medium">
+              <input type="checkbox" checked={softFenceEnabled} disabled={readOnly} onChange={(e) => update({ softFenceEnabled: e.target.checked })} />
+              Soft-fence sticky clients
+            </label>
+            <InfoTip
+              label="About soft-fence sticky clients"
+              text="When a client returns to its original AP and retries, temporarily blocks its MAC on only that AP via BannedUpdate (without reconnecting the AP) so it must join the target AP. Automatically clears on landing or after the timeout so failover stays intact."
+            />
+          </div>
+          {softFenceEnabled ? (
+            <div className="grid max-w-44 gap-1">
+              <FieldLabel
+                htmlFor="steering-soft-fence-sec"
+                label="Fence duration (s)"
+                tip="Maximum seconds a sticky client stays temporarily blocked on the source AP before the fail-safe automatically removes it (15–120 s)."
+              />
+              <Input
+                id="steering-soft-fence-sec"
+                type="number"
+                min={15}
+                max={120}
+                value={softFenceSec}
+                disabled={readOnly}
+                aria-invalid={parsedSoftFenceSec === null}
+                onChange={(e) => update({ softFenceSec: e.target.value })}
+              />
+            </div>
+          ) : null}
         </div>
 
         <div className="grid gap-2 rounded-md border p-3">
@@ -1073,7 +1152,9 @@ function SteeringSettingsPanel({
                 parsedCongestedUtil === null ||
                 parsedSustainedMin === null ||
                 parsedMinGain === null ||
-                parsedRssiFloor === null
+                parsedSignalWinMaxRssi === null ||
+                parsedRssiFloor === null ||
+                parsedSoftFenceSec === null
               ) {
                 return
               }
@@ -1085,8 +1166,11 @@ function SteeringSettingsPanel({
                   congested_util_pct: parsedCongestedUtil,
                   sustained_congestion_min: parsedSustainedMin,
                   min_rssi_gain_db: parsedMinGain,
+                  signal_win_rssi_threshold_dbm: parsedSignalWinMaxRssi,
                   target_rssi_floor_dbm: parsedRssiFloor,
                   skip_mobile_clients: skipMobile,
+                  soft_fence_enabled: softFenceEnabled,
+                  soft_fence_sec: parsedSoftFenceSec,
                   quiet_hours: { enabled: qhEnabled, start: qhStart.trim(), end: qhEnd.trim() },
                 }),
               )

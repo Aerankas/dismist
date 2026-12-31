@@ -44,11 +44,14 @@ type SteeringConfig struct {
 	MinUtilHeadroomPct     float64     `json:"min_util_headroom_pct"`
 	MinRSSIGainDB          int         `json:"min_rssi_gain_db"`
 	TargetRSSIFloorDBm     int         `json:"target_rssi_floor_dbm"`
-	HistoryDays            int         `json:"history_days"`
-	CooldownStepsMin       []int       `json:"cooldown_steps_min"`
-	SkipMobileClients      bool        `json:"skip_mobile_clients"`
-	QuietHours             *QuietHours `json:"quiet_hours,omitempty"`
-	UpdatedAt              time.Time   `json:"updated_at,omitzero"`
+	HistoryDays               int         `json:"history_days"`
+	CooldownStepsMin          []int       `json:"cooldown_steps_min"`
+	SkipMobileClients         bool        `json:"skip_mobile_clients"`
+	SignalWinRSSIThresholdDBm int         `json:"signal_win_rssi_threshold_dbm"`
+	SoftFenceEnabled          bool        `json:"soft_fence_enabled"`
+	SoftFenceSec              int         `json:"soft_fence_sec"`
+	QuietHours                *QuietHours `json:"quiet_hours,omitempty"`
+	UpdatedAt                 time.Time   `json:"updated_at,omitzero"`
 }
 
 // SteeringBackoff tracks anti-flap state and sticky classification for one
@@ -86,9 +89,12 @@ func DefaultSteeringConfig() SteeringConfig {
 		MinUtilHeadroomPct:     15,
 		MinRSSIGainDB:          6,
 		TargetRSSIFloorDBm:     -72,
-		HistoryDays:            30,
-		CooldownStepsMin:       []int{10, 30, 120, 360},
-		SkipMobileClients:      true,
+		HistoryDays:               30,
+		CooldownStepsMin:          []int{10, 30, 120, 360},
+		SkipMobileClients:         true,
+		SignalWinRSSIThresholdDBm: -67,
+		SoftFenceEnabled:          true,
+		SoftFenceSec:              45,
 	}
 }
 
@@ -121,6 +127,12 @@ func NormaliseSteeringConfig(cfg SteeringConfig) SteeringConfig {
 		cfg.CooldownStepsMin = append([]int(nil), def.CooldownStepsMin...)
 	} else {
 		cfg.CooldownStepsMin = append([]int(nil), cfg.CooldownStepsMin...)
+	}
+	if cfg.SignalWinRSSIThresholdDBm == 0 {
+		cfg.SignalWinRSSIThresholdDBm = def.SignalWinRSSIThresholdDBm
+	}
+	if cfg.SoftFenceSec == 0 {
+		cfg.SoftFenceSec = def.SoftFenceSec
 	}
 	if cfg.QuietHours != nil {
 		qh := *cfg.QuietHours
@@ -172,6 +184,12 @@ func ValidateSteeringConfig(cfg SteeringConfig) error {
 	}
 	if cfg.TargetRSSIFloorDBm < -95 || cfg.TargetRSSIFloorDBm > -30 {
 		return errors.New("target_rssi_floor_dbm must be between -95 and -30")
+	}
+	if cfg.SignalWinRSSIThresholdDBm < -95 || cfg.SignalWinRSSIThresholdDBm > -30 {
+		return errors.New("signal_win_rssi_threshold_dbm must be between -95 and -30")
+	}
+	if cfg.SoftFenceSec < 15 || cfg.SoftFenceSec > 120 {
+		return errors.New("soft_fence_sec must be between 15 and 120")
 	}
 	if cfg.HistoryDays < 1 || cfg.HistoryDays > 365 {
 		return errors.New("history_days must be between 1 and 365")

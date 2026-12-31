@@ -161,6 +161,7 @@ type Server struct {
 	config            []byte
 	revision          uint64
 	configTS          float64
+	fencedMACs        map[string]fenceEntry
 	active            *apConn
 	closing           *apConn
 	closingCause      string

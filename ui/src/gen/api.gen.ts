@@ -1844,6 +1844,9 @@ export interface SteeringConfigView {
   history_days: number /* int */;
   cooldown_steps_min: number /* int */[];
   skip_mobile_clients: boolean;
+  signal_win_rssi_threshold_dbm: number /* int */;
+  soft_fence_enabled: boolean;
+  soft_fence_sec: number /* int */;
   quiet_hours: QuietHoursView | null;
   updated_at?: string /* RFC3339 */;
 }
@@ -1865,6 +1868,9 @@ export interface SteeringConfigInput {
   history_days: number /* int */;
   cooldown_steps_min: number /* int */[];
   skip_mobile_clients: boolean;
+  signal_win_rssi_threshold_dbm: number /* int */;
+  soft_fence_enabled: boolean;
+  soft_fence_sec: number /* int */;
   quiet_hours?: QuietHoursView;
 }
 /**

@@ -38,6 +38,9 @@ const sampleView: SteeringView = {
     history_days: 30,
     cooldown_steps_min: [10, 30, 120, 360],
     skip_mobile_clients: true,
+    signal_win_rssi_threshold_dbm: -67,
+    soft_fence_enabled: true,
+    soft_fence_sec: 45,
     quiet_hours: null,
   },
   recommendations: [
@@ -252,11 +255,16 @@ describe('SteeringSection', () => {
       }),
     )
 
-    // Settings validation, tooltips, skip mobile toggle, and dwell field.
+    // Settings validation, tooltips, skip mobile toggle, signal win ceiling, soft fence, and dwell field.
     await user.click(screen.getByRole('button', { name: /Settings & quiet hours/i }))
     expect(screen.getByRole('button', { name: 'About Max moves per run' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'About Client min dwell (s)' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'About skip mobile clients' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'About Signal win max RSSI (dBm)' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'About soft-fence sticky clients' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Signal win max RSSI (dBm)')).toHaveValue(-67)
+    expect(screen.getByRole('checkbox', { name: /Soft-fence sticky clients/i })).toBeChecked()
+    expect(screen.getByLabelText('Fence duration (s)')).toHaveValue(45)
 
     const skipMobileBox = screen.getByRole('checkbox', { name: /Skip mobile clients/i })
     expect(skipMobileBox).toBeChecked()

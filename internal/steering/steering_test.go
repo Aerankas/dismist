@@ -542,6 +542,176 @@ func TestMobileClientAutoSkip(t *testing.T) {
 	}
 }
 
+type fakeFencerDispatcher struct {
+	disconnects []string
+	fences      []string
+	unfences    []string
+}
+
+func (f *fakeFencerDispatcher) Disconnect(apID, mac, _ string) (string, error) {
+	f.disconnects = append(f.disconnects, apID+":"+mac)
+	return "disc-1", nil
+}
+
+func (f *fakeFencerDispatcher) Fence(apID, mac string, _ time.Duration, _ string) error {
+	f.fences = append(f.fences, apID+":"+mac)
+	return nil
+}
+
+func (f *fakeFencerDispatcher) Unfence(apID, mac string) error {
+	f.unfences = append(f.unfences, apID+":"+mac)
+	return nil
+}
+
+func TestSignalWinCeilingDoesNotBlockAffinityOrAirtime(t *testing.T) {
+	now := time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC)
+	cfg := model.DefaultSteeringConfig()
+	cfg.SignalWinRSSIThresholdDBm = -67
+	cfg.SustainedCongestionMin = 0
+
+	aps := baseAPs() // ap-funhouse util=60 (congested), ap-basement util=30 (headroom=30)
+	snap := SiteSnapshot{
+		SiteID: "site-1",
+		APs:    aps,
+		Clients: []ClientSnapshot{
+			// Healthy signal (-62 > -67), low traffic -> MUST NOT trigger SIGNAL_WIN.
+			{MAC: "02-00-00-00-00-10", Name: "idle-healthy", APID: "ap-funhouse", Band: "2.4", RSSI: -62, ConnectedSeconds: 3600, UpBytes: 1 << 20, RxRateMbps: f64(24)},
+			// Healthy signal (-62 > -67), HEAVY talker on congested AP -> MUST STILL trigger AIRTIME_BALANCE.
+			{MAC: "02-00-00-00-00-11", Name: "cam-heavy", APID: "ap-funhouse", Band: "2.4", RSSI: -62, ConnectedSeconds: 3600, UpBytes: 150 << 20, RxRateMbps: f64(24)},
+			// Healthy signal (-62 > -67), pinned -> MUST STILL trigger AFFINITY.
+			{MAC: "02-00-00-00-00-12", Name: "pinned-healthy", APID: "ap-funhouse", Band: "2.4", RSSI: -62, ConnectedSeconds: 3600},
+			// Weak signal (-72 <= -67) -> triggers SIGNAL_WIN.
+			{MAC: "02-00-00-00-00-13", Name: "weak-client", APID: "ap-funhouse", Band: "2.4", RSSI: -72, ConnectedSeconds: 3600, UpBytes: 1 << 20, RxRateMbps: f64(24)},
+		},
+		Meta: map[string]model.ClientMeta{
+			"02-00-00-00-00-12": {PreferredAP: "ap-basement", SteeringPolicy: model.SteeringPolicyPrefer},
+		},
+		Sessions: map[string][]SessionRSSI{
+			"02-00-00-00-00-10": {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -50}},
+			"02-00-00-00-00-11": {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -60}},
+			"02-00-00-00-00-13": {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -60}},
+		},
+		Backoffs: map[string]model.SteeringBackoff{},
+	}
+
+	eval := Evaluate(snap, cfg, nil, now)
+	got := map[string]string{}
+	for _, r := range eval.Recommendations {
+		got[r.MAC] = r.Category
+	}
+	if _, ok := got["02-00-00-00-00-10"]; ok {
+		t.Fatalf("expected healthy idle client (-62 dBm) skipped by SIGNAL_WIN ceiling, got %+v", got)
+	}
+	if got["02-00-00-00-00-11"] != CategoryAirtimeBalance {
+		t.Fatalf("expected heavy talker at -62 dBm to still trigger AIRTIME_BALANCE, got %+v", got)
+	}
+	if got["02-00-00-00-00-12"] != CategoryAffinity {
+		t.Fatalf("expected pinned client at -62 dBm to still trigger AFFINITY, got %+v", got)
+	}
+	if got["02-00-00-00-00-13"] != CategorySignalWin {
+		t.Fatalf("expected weak client (-72 dBm) to trigger SIGNAL_WIN, got %+v", got)
+	}
+}
+
+func TestSoftFenceEscalationAndUnfence(t *testing.T) {
+	store, err := OpenBoltForTest(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	now := time.Date(2026, 12, 30, 15, 0, 0, 0, time.UTC)
+	mac := "02-00-00-00-00-aa"
+	cfg := model.DefaultSteeringConfig()
+	cfg.SoftFenceEnabled = true
+	cfg.SoftFenceSec = 45
+	if err := store.Steering().PutConfig("site-1", cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := SiteSnapshot{
+		SiteID:  "site-1",
+		APs:     baseAPs(),
+		Clients: []ClientSnapshot{{MAC: mac, Name: "sticky-esp", APID: "ap-funhouse", Band: "2.4", RSSI: -74, ConnectedSeconds: 900}},
+		Meta:    map[string]model.ClientMeta{mac: {PreferredAP: "ap-basement", SteeringPolicy: model.SteeringPolicyPrefer}},
+	}
+
+	disp := &fakeFencerDispatcher{}
+	svc := NewService(store, fakeObserver{snap: snap}, disp)
+	svc.Now = func() time.Time { return now }
+
+	// Attempt 0 uses plain Disconnect (no fence).
+	if _, err := svc.Apply("site-1", mac, false, "manual", "tester", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(disp.disconnects) != 1 || len(disp.fences) != 0 {
+		t.Fatalf("expected attempt 0 plain disconnect only, got disc=%v fence=%v", disp.disconnects, disp.fences)
+	}
+
+	// Simulate returning once (attempts=1, cooldown expired) -> escalates to Fence.
+	if err := store.Steering().PutBackoff(model.SteeringBackoff{
+		MAC: mac, SiteID: "site-1", FromAP: "ap-funhouse", TargetAP: "ap-basement",
+		Attempts: 1, LastSteeredAt: now.Add(-20 * time.Minute), ReconciledFor: now.Add(-20 * time.Minute),
+		CooldownUntil: now.Add(-1 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Apply("site-1", mac, false, "manual", "tester", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(disp.fences) != 1 || disp.fences[0] != "ap-funhouse:"+mac {
+		t.Fatalf("expected attempt 1 soft fence escalation, got disc=%v fence=%v", disp.disconnects, disp.fences)
+	}
+
+	// Client lands on target -> Unfence is called automatically.
+	snap.Clients[0].APID = "ap-basement"
+	snap.Clients[0].ConnectedSeconds = 30
+	svc.Observer = fakeObserver{snap: snap}
+	if _, err := svc.EvaluateSite("site-1", now.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if len(disp.unfences) != 1 || disp.unfences[0] != "ap-funhouse:"+mac {
+		t.Fatalf("expected Unfence on landing, got %v", disp.unfences)
+	}
+}
+
+func TestSignalWinTargetUtilCeiling(t *testing.T) {
+	now := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	cfg := model.DefaultSteeringConfig()
+	cfg.CongestedUtilPct = 50
+	cfg.MinRSSIGainDB = 6
+	cfg.SignalWinRSSIThresholdDBm = -67
+
+	aps := baseAPs()
+	// Source AP at 35% util; target AP at 46% util (> src + 5%, yet < 50% CongestedUtilPct).
+	aps[0].Radios["2.4"] = RadioSnapshot{Band: "2.4", Channel: 11, UtilPct: 46, OwnBSSPct: 20}
+	aps[1].Radios["2.4"] = RadioSnapshot{Band: "2.4", Channel: 6, UtilPct: 35, OwnBSSPct: 8}
+
+	mac := "02-00-00-00-00-21"
+	snap := SiteSnapshot{
+		SiteID: "site-1",
+		APs:    aps,
+		Clients: []ClientSnapshot{
+			{MAC: mac, Name: "weak-edge", APID: "ap-basement", Band: "2.4", RSSI: -75, ConnectedSeconds: 900},
+		},
+		Sessions: map[string][]SessionRSSI{
+			mac: {{APID: "ap-funhouse", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -63}},
+		},
+	}
+
+	eval := Evaluate(snap, cfg, nil, now)
+	if len(eval.Recommendations) != 1 || eval.Recommendations[0].Category != CategorySignalWin || eval.Recommendations[0].MAC != mac {
+		t.Fatalf("expected SIGNAL_WIN when target util 46%% < 50%% ceiling, got %+v", eval.Recommendations)
+	}
+
+	// Raise target AP util to 52% (>= 50% CongestedUtilPct) -> must suppress SIGNAL_WIN.
+	snap.APs[0].Radios["2.4"] = RadioSnapshot{Band: "2.4", Channel: 11, UtilPct: 52, OwnBSSPct: 20}
+	eval2 := Evaluate(snap, cfg, nil, now)
+	if len(eval2.Recommendations) != 0 {
+		t.Fatalf("expected no SIGNAL_WIN when target util 52%% >= 50%% ceiling, got %+v", eval2.Recommendations)
+	}
+}
+
 func OpenBoltForTest(t *testing.T) (*model.BoltStore, error) {
 	t.Helper()
 	return model.OpenBolt(filepath.Join(t.TempDir(), "controller.db"), "")

@@ -766,7 +766,9 @@ func evaluate(
 		}
 
 		// Priority 2: SIGNAL_WIN (unpinned / auto / foreign-or-deleted preferred AP)
-		if rec == nil && (prefRef == "" || policy == model.SteeringPolicyAuto || !prefAppliesHere) {
+		// Only chase SIGNAL_WIN when the client's current signal is at or worse than
+		// SignalWinRSSIThresholdDBm; AFFINITY and AIRTIME_BALANCE are never gated by this.
+		if rec == nil && c.RSSI <= cfg.SignalWinRSSIThresholdDBm && (prefRef == "" || policy == model.SteeringPolicyAuto || !prefAppliesHere) {
 			var bestAP APSnapshot
 			var bestRadio RadioSnapshot
 			var bestHist RSSIHistory
@@ -779,7 +781,7 @@ func evaluate(
 				}
 				pr := peer.Radios[c.Band]
 				gain := ph.MedianRSSI - float64(c.RSSI)
-				if gain >= float64(cfg.MinRSSIGainDB) && pr.UtilPct <= srcRadio.UtilPct+5.0 {
+				if gain >= float64(cfg.MinRSSIGainDB) && pr.UtilPct < cfg.CongestedUtilPct {
 					if !found || gain > bestGain {
 						found, bestAP, bestRadio, bestHist, bestGain = true, peer, pr, ph, gain
 					}

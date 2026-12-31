@@ -23,30 +23,36 @@ type SteeringConfigView struct {
 	MinUtilHeadroomPct     float64         `json:"min_util_headroom_pct"`
 	MinRSSIGainDB          int             `json:"min_rssi_gain_db"`
 	TargetRSSIFloorDBm     int             `json:"target_rssi_floor_dbm"`
-	HistoryDays            int             `json:"history_days"`
-	CooldownStepsMin       []int           `json:"cooldown_steps_min"`
-	SkipMobileClients      bool            `json:"skip_mobile_clients"`
-	QuietHours             *QuietHoursView `json:"quiet_hours" tstype:"QuietHoursView | null,required"`
-	UpdatedAt              *time.Time      `json:"updated_at,omitempty"`
+	HistoryDays               int             `json:"history_days"`
+	CooldownStepsMin          []int           `json:"cooldown_steps_min"`
+	SkipMobileClients         bool            `json:"skip_mobile_clients"`
+	SignalWinRSSIThresholdDBm int             `json:"signal_win_rssi_threshold_dbm"`
+	SoftFenceEnabled          bool            `json:"soft_fence_enabled"`
+	SoftFenceSec              int             `json:"soft_fence_sec"`
+	QuietHours                *QuietHoursView `json:"quiet_hours" tstype:"QuietHoursView | null,required"`
+	UpdatedAt                 *time.Time      `json:"updated_at,omitempty"`
 }
 
 // SteeringConfigInput is the request body for PUT /api/sites/$id/steering.
 type SteeringConfigInput struct {
-	Mode                   string          `json:"mode"`
-	Bands                  []string        `json:"bands"`
-	MaxMovesPerRun         int             `json:"max_moves_per_run"`
-	APMinUptimeSec         int             `json:"ap_min_uptime_sec"`
-	ClientMinDwellSec      int             `json:"client_min_dwell_sec"`
-	CongestedUtilPct       float64         `json:"congested_util_pct"`
-	CongestedOwnBSSPct     float64         `json:"congested_own_bss_pct"`
-	SustainedCongestionMin int             `json:"sustained_congestion_min"`
-	MinUtilHeadroomPct     float64         `json:"min_util_headroom_pct"`
-	MinRSSIGainDB          int             `json:"min_rssi_gain_db"`
-	TargetRSSIFloorDBm     int             `json:"target_rssi_floor_dbm"`
-	HistoryDays            int             `json:"history_days"`
-	CooldownStepsMin       []int           `json:"cooldown_steps_min"`
-	SkipMobileClients      bool            `json:"skip_mobile_clients"`
-	QuietHours             *QuietHoursView `json:"quiet_hours,omitempty"`
+	Mode                      string          `json:"mode"`
+	Bands                     []string        `json:"bands"`
+	MaxMovesPerRun            int             `json:"max_moves_per_run"`
+	APMinUptimeSec            int             `json:"ap_min_uptime_sec"`
+	ClientMinDwellSec         int             `json:"client_min_dwell_sec"`
+	CongestedUtilPct          float64         `json:"congested_util_pct"`
+	CongestedOwnBSSPct        float64         `json:"congested_own_bss_pct"`
+	SustainedCongestionMin    int             `json:"sustained_congestion_min"`
+	MinUtilHeadroomPct        float64         `json:"min_util_headroom_pct"`
+	MinRSSIGainDB             int             `json:"min_rssi_gain_db"`
+	TargetRSSIFloorDBm        int             `json:"target_rssi_floor_dbm"`
+	HistoryDays               int             `json:"history_days"`
+	CooldownStepsMin          []int           `json:"cooldown_steps_min"`
+	SkipMobileClients         bool            `json:"skip_mobile_clients"`
+	SignalWinRSSIThresholdDBm int             `json:"signal_win_rssi_threshold_dbm"`
+	SoftFenceEnabled          bool            `json:"soft_fence_enabled"`
+	SoftFenceSec              int             `json:"soft_fence_sec"`
+	QuietHours                *QuietHoursView `json:"quiet_hours,omitempty"`
 }
 
 // SteeringRecommendationView is one evaluated client steering move.

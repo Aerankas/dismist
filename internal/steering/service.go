@@ -23,6 +23,13 @@ type Dispatcher interface {
 	Disconnect(apID, mac, reason string) (actionID string, err error)
 }
 
+// Fencer is optionally implemented by Dispatchers that support temporary
+// per-AP BannedUpdate ("soft fence") escalation for sticky clients.
+type Fencer interface {
+	Fence(apID, mac string, duration time.Duration, reason string) error
+	Unfence(apID, mac string) error
+}
+
 // ActionRecorder records steering counter increments for Prometheus.
 type ActionRecorder func(siteID, mode, category, result string)
 
@@ -148,13 +155,22 @@ func (s *Service) evaluateSiteLocked(siteID string, now time.Time) (Evaluation, 
 		liveByMAC[NormaliseMAC(c.MAC)] = c
 	}
 	updated, deleted, outcomes := ReconcileBackoffs(backoffMap, liveByMAC, cfg.CooldownStepsMin, now)
+	fencer, hasFencer := s.Dispatch.(Fencer)
 	for _, mac := range deleted {
+		if hasFencer {
+			if prev, ok := backoffMap[NormaliseMAC(mac)]; ok && prev.FromAP != "" {
+				_ = fencer.Unfence(prev.FromAP, mac)
+			}
+		}
 		if err := s.Store.Steering().DeleteBackoff(siteID, mac); err != nil {
 			log.Printf("steering: delete landed backoff %s: %v", mac, err)
 		}
 		delete(backoffMap, NormaliseMAC(mac))
 	}
 	for _, b := range updated {
+		if hasFencer && strings.HasPrefix(b.LastResult, "roamed_to_") && b.FromAP != "" {
+			_ = fencer.Unfence(b.FromAP, b.MAC)
+		}
 		if err := s.Store.Steering().PutBackoff(b); err != nil {
 			log.Printf("steering: save backoff %s: %v", b.MAC, err)
 		}
@@ -194,6 +210,11 @@ func (s *Service) PutConfig(siteID string, cfg model.SteeringConfig) (model.Stee
 func (s *Service) ResetBackoff(siteID, mac string) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if fencer, ok := s.Dispatch.(Fencer); ok {
+		if rec, found, _ := s.Store.Steering().GetBackoff(mac); found && rec.FromAP != "" && (siteID == "" || rec.SiteID == siteID) {
+			_ = fencer.Unfence(rec.FromAP, mac)
+		}
+	}
 	return s.Store.Steering().DeleteBackoff(siteID, mac)
 }
 
@@ -201,6 +222,15 @@ func (s *Service) ResetBackoff(siteID, mac string) error {
 func (s *Service) ResetSiteBackoffs(siteID string) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if fencer, ok := s.Dispatch.(Fencer); ok {
+		if list, err := s.Store.Steering().ListBackoffs(siteID); err == nil {
+			for _, rec := range list {
+				if rec.FromAP != "" {
+					_ = fencer.Unfence(rec.FromAP, rec.MAC)
+				}
+			}
+		}
+	}
 	return s.Store.Steering().ResetSiteBackoffs(siteID)
 }
 
@@ -271,6 +301,7 @@ func (s *Service) applyLocked(eval Evaluation, mac string, dryRun bool, modeOver
 		}
 	}
 
+	fencer, hasFencer := s.Dispatch.(Fencer)
 	for _, r := range selected {
 		outcome := ApplyOutcome{
 			MAC: r.MAC, Name: r.ClientName, Category: r.Category,
@@ -298,7 +329,23 @@ func (s *Service) applyLocked(eval Evaluation, mac string, dryRun bool, modeOver
 		if actorLabel != "" {
 			reason = actorLabel + ": " + reason
 		}
-		actionID, err := s.Dispatch.Disconnect(r.SourceAPID, r.MAC, reason)
+		existing, _, _ := s.Store.Steering().GetBackoff(r.MAC)
+		var actionID string
+		var err error
+		usedFence := false
+		if eval.Config.SoftFenceEnabled && existing.Attempts >= 1 && hasFencer {
+			dur := time.Duration(eval.Config.SoftFenceSec) * time.Second
+			if fenceErr := fencer.Fence(r.SourceAPID, r.MAC, dur, reason); fenceErr == nil {
+				usedFence = true
+				actionID = "soft-fence"
+				outcome.Why = fmt.Sprintf("%s; soft-fenced for %ds", outcome.Why, eval.Config.SoftFenceSec)
+			} else {
+				log.Printf("steering: soft-fence %s on %s failed (%v); falling back to disconnect", r.MAC, r.SourceAPID, fenceErr)
+			}
+		}
+		if !usedFence {
+			actionID, err = s.Dispatch.Disconnect(r.SourceAPID, r.MAC, reason)
+		}
 		if err != nil {
 			outcome.Status = "error"
 			outcome.Error = err.Error()
@@ -311,7 +358,6 @@ func (s *Service) applyLocked(eval Evaluation, mac string, dryRun bool, modeOver
 		report.Applied = append(report.Applied, outcome)
 		s.recordAction(siteID, auditMode, r.Category, "accepted")
 
-		existing, _, _ := s.Store.Steering().GetBackoff(r.MAC)
 		nextBackoff := model.SteeringBackoff{
 			MAC:               r.MAC,
 			SiteID:            siteID,
@@ -332,7 +378,9 @@ func (s *Service) applyLocked(eval Evaluation, mac string, dryRun bool, modeOver
 			log.Printf("steering: save backoff %s: %v", r.MAC, err)
 		}
 		if automated {
-			s.emitSteeringEvent(siteID, r, now)
+			rec := r
+			rec.Why = outcome.Why
+			s.emitSteeringEvent(siteID, rec, now)
 		}
 	}
 	return report, nil

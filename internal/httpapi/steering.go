@@ -69,9 +69,12 @@ func (s *Server) putSteering(writer http.ResponseWriter, request *http.Request, 
 		MinUtilHeadroomPct:     input.MinUtilHeadroomPct,
 		MinRSSIGainDB:          input.MinRSSIGainDB,
 		TargetRSSIFloorDBm:     input.TargetRSSIFloorDBm,
-		HistoryDays:            input.HistoryDays,
-		CooldownStepsMin:       input.CooldownStepsMin,
-		SkipMobileClients:      input.SkipMobileClients,
+		HistoryDays:               input.HistoryDays,
+		CooldownStepsMin:          input.CooldownStepsMin,
+		SkipMobileClients:         input.SkipMobileClients,
+		SignalWinRSSIThresholdDBm: input.SignalWinRSSIThresholdDBm,
+		SoftFenceEnabled:          input.SoftFenceEnabled,
+		SoftFenceSec:              input.SoftFenceSec,
 	})
 	if input.QuietHours != nil {
 		cfg.QuietHours = &model.QuietHours{
