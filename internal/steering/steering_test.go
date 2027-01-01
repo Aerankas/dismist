@@ -469,8 +469,12 @@ func TestMobileClientAutoSkip(t *testing.T) {
 		t.Fatal("expected SkipMobileClients to default to true")
 	}
 
-	// Phone with 28 dB same-AP RSSI swing across 5 sessions -> suppressed as mobile_client.
+	// Phone with repeated oscillating RSSI swings (>=20 dB spread, >=3 jumps >=12 dB both up and down) -> mobile_client.
 	phoneMAC := "a4-11-22-33-44-55"
+	// Relocated stationary device (moved once from -52 dBm area to -76 dBm area) -> NOT mobile.
+	relocatedMAC := "a4-11-22-33-44-77"
+	// Stationary device with a single transient blip -> NOT mobile.
+	blipMAC := "a4-11-22-33-44-88"
 	// Tablet with 5 GHz private MAC (0x02 bit set) -> suppressed as mobile_client.
 	tabletMAC := "ba-df-68-2c-a7-b7"
 	// Smart plug / camera with 2.4 GHz private MAC (802.11n) -> NOT mobile.
@@ -482,13 +486,36 @@ func TestMobileClientAutoSkip(t *testing.T) {
 	aps[0].Radios["5"] = RadioSnapshot{Band: "5", Channel: 149, UtilPct: 20}
 	aps[1].Radios["5"] = RadioSnapshot{Band: "5", Channel: 36, UtilPct: 20}
 
+	// Oscillates -48 -> -76 (-28), -76 -> -50 (+26), -50 -> -74 (-24), -74 -> -52 (+22) = 4 jumps.
 	swingSessions := []SessionRSSI{
 		{APID: "ap-funhouse", ConnectedAt: now.Add(-10 * time.Hour), DisconnectedAt: now.Add(-9 * time.Hour), RSSI: -48},
-		{APID: "ap-funhouse", ConnectedAt: now.Add(-8 * time.Hour), DisconnectedAt: now.Add(-7 * time.Hour), RSSI: -55},
-		{APID: "ap-funhouse", ConnectedAt: now.Add(-6 * time.Hour), DisconnectedAt: now.Add(-5 * time.Hour), RSSI: -62},
-		{APID: "ap-funhouse", ConnectedAt: now.Add(-4 * time.Hour), DisconnectedAt: now.Add(-3 * time.Hour), RSSI: -70},
-		{APID: "ap-funhouse", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -76},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-8 * time.Hour), DisconnectedAt: now.Add(-7 * time.Hour), RSSI: -76},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-6 * time.Hour), DisconnectedAt: now.Add(-5 * time.Hour), RSSI: -50},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-4 * time.Hour), DisconnectedAt: now.Add(-3 * time.Hour), RSSI: -74},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -52},
 		{APID: "ap-basement", ConnectedAt: now.Add(-12 * time.Hour), DisconnectedAt: now.Add(-11 * time.Hour), RSSI: -52},
+	}
+
+	// Moved once and stayed put: only 1 jump (-51 -> -76).
+	relocatedSessions := []SessionRSSI{
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-12 * time.Hour), DisconnectedAt: now.Add(-11 * time.Hour), RSSI: -52},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-10 * time.Hour), DisconnectedAt: now.Add(-9 * time.Hour), RSSI: -53},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-8 * time.Hour), DisconnectedAt: now.Add(-7 * time.Hour), RSSI: -51},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-6 * time.Hour), DisconnectedAt: now.Add(-5 * time.Hour), RSSI: -76},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-4 * time.Hour), DisconnectedAt: now.Add(-3 * time.Hour), RSSI: -75},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -77},
+		{APID: "ap-basement", ConnectedAt: now.Add(-14 * time.Hour), DisconnectedAt: now.Add(-13 * time.Hour), RSSI: -55},
+	}
+
+	// Single transient dip (-66 -> -86 -> -65) = 2 jumps (< 3).
+	blipSessions := []SessionRSSI{
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-12 * time.Hour), DisconnectedAt: now.Add(-11 * time.Hour), RSSI: -65},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-10 * time.Hour), DisconnectedAt: now.Add(-9 * time.Hour), RSSI: -66},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-8 * time.Hour), DisconnectedAt: now.Add(-7 * time.Hour), RSSI: -86},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-6 * time.Hour), DisconnectedAt: now.Add(-5 * time.Hour), RSSI: -65},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-4 * time.Hour), DisconnectedAt: now.Add(-3 * time.Hour), RSSI: -66},
+		{APID: "ap-funhouse", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -65},
+		{APID: "ap-basement", ConnectedAt: now.Add(-14 * time.Hour), DisconnectedAt: now.Add(-13 * time.Hour), RSSI: -55},
 	}
 
 	snap := SiteSnapshot{
@@ -496,6 +523,8 @@ func TestMobileClientAutoSkip(t *testing.T) {
 		APs:    aps,
 		Clients: []ClientSnapshot{
 			{MAC: phoneMAC, Name: "Pixel-8-Pro", APID: "ap-funhouse", Band: "5", Protocol: "ax", RSSI: -74, ConnectedSeconds: 900},
+			{MAC: relocatedMAC, Name: "Rae-Nightlight", APID: "ap-funhouse", Band: "2.4", Protocol: "n", RSSI: -76, ConnectedSeconds: 900},
+			{MAC: blipMAC, Name: "Hall-Plug", APID: "ap-funhouse", Band: "2.4", Protocol: "n", RSSI: -76, ConnectedSeconds: 900},
 			{MAC: tabletMAC, Name: "Galaxy-Tab", APID: "ap-funhouse", Band: "5", Protocol: "ac", RSSI: -75, ConnectedSeconds: 900},
 			{MAC: iotMAC, Name: "wyzecam", APID: "ap-funhouse", Band: "2.4", Protocol: "n", RSSI: -75, ConnectedSeconds: 900},
 			{MAC: pinnedMAC, Name: "Pinned-Phone", APID: "ap-funhouse", Band: "5", Protocol: "ax", RSSI: -74, ConnectedSeconds: 900},
@@ -504,10 +533,12 @@ func TestMobileClientAutoSkip(t *testing.T) {
 			pinnedMAC: {PreferredAP: "ap-basement", SteeringPolicy: model.SteeringPolicyPrefer},
 		},
 		Sessions: map[string][]SessionRSSI{
-			phoneMAC:  swingSessions,
-			tabletMAC: {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -55}},
-			iotMAC:    {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -55}},
-			pinnedMAC: swingSessions,
+			phoneMAC:     swingSessions,
+			relocatedMAC: relocatedSessions,
+			blipMAC:      blipSessions,
+			tabletMAC:    {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -55}},
+			iotMAC:       {{APID: "ap-basement", ConnectedAt: now.Add(-2 * time.Hour), DisconnectedAt: now.Add(-1 * time.Hour), RSSI: -55}},
+			pinnedMAC:    swingSessions,
 		},
 		Backoffs: map[string]model.SteeringBackoff{},
 	}
@@ -527,6 +558,12 @@ func TestMobileClientAutoSkip(t *testing.T) {
 	for _, r := range eval.Recommendations {
 		recByMAC[r.MAC] = r.Category
 	}
+	if recByMAC[relocatedMAC] != CategorySignalWin {
+		t.Fatalf("expected relocated stationary device to NOT be mobile_client and get SIGNAL_WIN, got recs=%+v sup=%+v", eval.Recommendations, eval.Suppressed)
+	}
+	if recByMAC[blipMAC] != CategorySignalWin {
+		t.Fatalf("expected single-blip stationary device to NOT be mobile_client and get SIGNAL_WIN, got recs=%+v sup=%+v", eval.Recommendations, eval.Suppressed)
+	}
 	if recByMAC[iotMAC] != CategorySignalWin {
 		t.Fatalf("expected 2.4 GHz private MAC IoT client to still be evaluated, got recs=%+v sup=%+v", eval.Recommendations, eval.Suppressed)
 	}
@@ -537,8 +574,60 @@ func TestMobileClientAutoSkip(t *testing.T) {
 	// Disabling SkipMobileClients allows phone and tablet to be recommended normally.
 	cfg.SkipMobileClients = false
 	evalOff := Evaluate(snap, cfg, nil, now)
-	if len(evalOff.Recommendations) != 4 {
-		t.Fatalf("expected all 4 clients recommended when SkipMobileClients=false, got %+v", evalOff.Recommendations)
+	if len(evalOff.Recommendations) != 6 {
+		t.Fatalf("expected all 6 clients recommended when SkipMobileClients=false, got %+v", evalOff.Recommendations)
+	}
+}
+
+func TestRetryBypassesClientDwellAfterShortCooldown(t *testing.T) {
+	now := time.Date(2026, 12, 31, 23, 0, 0, 0, time.UTC)
+	cfg := model.DefaultSteeringConfig()
+	if len(cfg.CooldownStepsMin) == 0 || cfg.CooldownStepsMin[0] != 2 {
+		t.Fatalf("expected default first cooldown step to be 2m, got %+v", cfg.CooldownStepsMin)
+	}
+	cfg.ClientMinDwellSec = 300
+
+	retryMAC := "02-aa-00-00-00-01"
+	freshMAC := "02-aa-00-00-00-02"
+
+	snap := SiteSnapshot{
+		SiteID: "site-1",
+		APs:    baseAPs(),
+		Clients: []ClientSnapshot{
+			{MAC: retryMAC, Name: "sticky-cam", APID: "ap-funhouse", Band: "2.4", RSSI: -76, ConnectedSeconds: 125},
+			{MAC: freshMAC, Name: "fresh-cam", APID: "ap-funhouse", Band: "2.4", RSSI: -76, ConnectedSeconds: 125},
+		},
+		Sessions: map[string][]SessionRSSI{
+			retryMAC: {{APID: "ap-basement", ConnectedAt: now.Add(-1 * time.Hour), DisconnectedAt: now.Add(-10 * time.Minute), RSSI: -55}},
+			freshMAC: {{APID: "ap-basement", ConnectedAt: now.Add(-1 * time.Hour), DisconnectedAt: now.Add(-10 * time.Minute), RSSI: -55}},
+		},
+		Backoffs: map[string]model.SteeringBackoff{
+			retryMAC: {
+				MAC:           retryMAC,
+				SiteID:        "site-1",
+				FromAP:        "ap-funhouse",
+				TargetAP:      "ap-basement",
+				Attempts:      1,
+				CooldownUntil: now.Add(-5 * time.Second),
+				LastResult:    "returned_to_ap-funhouse",
+			},
+		},
+	}
+
+	eval := Evaluate(snap, cfg, nil, now)
+	recByMAC := map[string]string{}
+	for _, r := range eval.Recommendations {
+		recByMAC[r.MAC] = r.Category
+	}
+	supByMAC := map[string]string{}
+	for _, s := range eval.Suppressed {
+		supByMAC[s.MAC] = s.Reason
+	}
+	if recByMAC[retryMAC] != CategorySignalWin {
+		t.Fatalf("expected retry client to bypass client_dwell after short cooldown, got recs=%+v sup=%+v", eval.Recommendations, eval.Suppressed)
+	}
+	if supByMAC[freshMAC] != "client_dwell" {
+		t.Fatalf("expected fresh client to still be suppressed by client_dwell, got recs=%+v sup=%+v", eval.Recommendations, eval.Suppressed)
 	}
 }
 

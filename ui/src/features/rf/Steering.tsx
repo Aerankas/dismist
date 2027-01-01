@@ -132,6 +132,7 @@ interface SettingsDraft {
   minGain: string
   signalWinMaxRssi: string
   rssiFloor: string
+  cooldownSteps: string
   skipMobile: boolean
   softFenceEnabled: boolean
   softFenceSec: string
@@ -150,6 +151,7 @@ function draftFromCfg(cfg: SteeringConfigView): SettingsDraft {
     minGain: String(cfg.min_rssi_gain_db),
     signalWinMaxRssi: String(cfg.signal_win_rssi_threshold_dbm),
     rssiFloor: String(cfg.target_rssi_floor_dbm),
+    cooldownSteps: cfg.cooldown_steps_min.join(', '),
     skipMobile: cfg.skip_mobile_clients,
     softFenceEnabled: cfg.soft_fence_enabled,
     softFenceSec: String(cfg.soft_fence_sec),
@@ -166,6 +168,27 @@ function parseBoundedNumber(raw: string, min: number, max: number, integerOnly =
   if (!Number.isFinite(num) || num < min || num > max) return null
   if (integerOnly && !Number.isInteger(num)) return null
   return num
+}
+
+function parseCooldownSteps(raw: string): number[] | null {
+  const parts = raw
+    .split(',')
+    .map((p) => p.trim())
+    .filter((p) => p !== '')
+  if (parts.length < 1 || parts.length > 10) return null
+  const out: number[] = []
+  for (const part of parts) {
+    if (!/^\d+$/.test(part)) return null
+    const num = Number(part)
+    if (!Number.isInteger(num) || num < 1 || num > 10080) return null
+    out.push(num)
+  }
+  return out
+}
+
+function formatStepDuration(minutes: number): string {
+  if (minutes % 60 === 0 && minutes >= 60) return `${minutes / 60}h`
+  return `${minutes}m`
 }
 
 export function SteeringSection({ siteId, readOnly }: { siteId: string; readOnly: boolean }) {
@@ -347,6 +370,7 @@ export function SteeringSection({ siteId, readOnly }: { siteId: string; readOnly
           <CooldownPanel
             siteId={siteId}
             items={steering.data.sticky_clients}
+            cooldownSteps={steering.data.config.cooldown_steps_min}
             readOnly={readOnly}
             resettingAll={resetAll.isPending}
             resettingMac={resetOne.isPending ? resetOne.variables ?? null : null}
@@ -463,6 +487,7 @@ function RecommendationsPanel({
 function CooldownPanel({
   siteId,
   items,
+  cooldownSteps,
   readOnly,
   resettingAll,
   resettingMac,
@@ -471,12 +496,14 @@ function CooldownPanel({
 }: {
   siteId: string
   items: SteeringBackoffView[]
+  cooldownSteps: number[]
   readOnly: boolean
   resettingAll: boolean
   resettingMac: string | null
   onReset: (mac: string) => void
   onResetAll: () => void
 }) {
+  const scheduleLabel = cooldownSteps.map(formatStepDuration).join(' → ')
   return (
     <Section
       id="steering-cooldown"
@@ -492,7 +519,7 @@ function CooldownPanel({
       <div className="grid gap-3 text-xs">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <p className="max-w-2xl text-muted-foreground">
-            Clients that reconnect to their original AP after a steer pause here with exponential backoff (10m → 30m → 2h → 6h) to prevent flapping. After exhausting all steps, a client is marked Sticky and skipped until you reset it or it moves on its own.
+            Clients that reconnect to their original AP after a steer pause here with exponential backoff ({scheduleLabel}) to prevent flapping. After exhausting all steps, a client is marked Sticky and skipped until you reset it or it moves on its own.
           </p>
           {items.length > 0 ? (
             <Button size="sm" variant="ghost" disabled={readOnly || resettingAll} onClick={onResetAll}>
@@ -867,6 +894,7 @@ function SteeringSettingsPanel({
     minGain,
     signalWinMaxRssi,
     rssiFloor,
+    cooldownSteps,
     skipMobile,
     softFenceEnabled,
     softFenceSec,
@@ -888,6 +916,7 @@ function SteeringSettingsPanel({
   const parsedMinGain = parseBoundedNumber(minGain, 1, 40, true)
   const parsedSignalWinMaxRssi = parseBoundedNumber(signalWinMaxRssi, -95, -30, true)
   const parsedRssiFloor = parseBoundedNumber(rssiFloor, -95, -30, true)
+  const parsedCooldownSteps = parseCooldownSteps(cooldownSteps)
   const parsedSoftFenceSec = parseBoundedNumber(softFenceSec, 15, 120, true)
 
   const validationError =
@@ -905,11 +934,13 @@ function SteeringSettingsPanel({
                 ? 'Signal win max RSSI (dBm) must be a whole number between -95 and -30.'
                 : parsedRssiFloor === null
                   ? 'Target RSSI floor (dBm) must be a whole number between -95 and -30.'
-                  : parsedSoftFenceSec === null
-                    ? 'Fence duration (s) must be a whole number between 15 and 120.'
-                    : qhEnabled && (!HHMM_RE.test(qhStart.trim()) || !HHMM_RE.test(qhEnd.trim()) || qhStart.trim() === qhEnd.trim())
-                      ? 'Quiet hours require distinct HH:MM start and end times.'
-                      : null
+                  : parsedCooldownSteps === null
+                    ? 'Cooldown steps (min) must be 1–10 comma-separated whole numbers between 1 and 10080.'
+                    : parsedSoftFenceSec === null
+                      ? 'Fence duration (s) must be a whole number between 15 and 120.'
+                      : qhEnabled && (!HHMM_RE.test(qhStart.trim()) || !HHMM_RE.test(qhEnd.trim()) || qhStart.trim() === qhEnd.trim())
+                        ? 'Quiet hours require distinct HH:MM start and end times.'
+                        : null
 
   return (
     <Section
@@ -1061,6 +1092,23 @@ function SteeringSettingsPanel({
               onChange={(e) => update({ rssiFloor: e.target.value })}
             />
           </div>
+          <div className="grid gap-1">
+            <FieldLabel
+              htmlFor="steering-cooldown-steps"
+              label="Cooldown steps (min)"
+              tip="Comma-separated backoff delays in minutes after a failed steer returns to the original AP (1–10 entries, each 1–10080). Failed-steer retries bypass Client min dwell."
+            />
+            <Input
+              id="steering-cooldown-steps"
+              type="text"
+              inputMode="numeric"
+              placeholder="2, 30, 120, 360"
+              value={cooldownSteps}
+              disabled={readOnly}
+              aria-invalid={parsedCooldownSteps === null}
+              onChange={(e) => update({ cooldownSteps: e.target.value })}
+            />
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
@@ -1070,7 +1118,7 @@ function SteeringSettingsPanel({
           </label>
           <InfoTip
             label="About skip mobile clients"
-            text="Automatically skips devices that show >=20 dB same-AP RSSI swings across 5+ sessions or use a randomized (private) MAC on 5 GHz (ac/ax/be). Explicit Preferred AP affinities still override this."
+            text="Automatically skips devices that show repeated same-AP RSSI oscillations (>=20 dB spread with >=3 jumps of >=12 dB both up and down across 5+ sessions) or use a randomized (private) MAC (ac/ax/be on either band or 5 GHz). Explicit Preferred AP affinities still override this."
           />
         </div>
 
@@ -1154,6 +1202,7 @@ function SteeringSettingsPanel({
                 parsedMinGain === null ||
                 parsedSignalWinMaxRssi === null ||
                 parsedRssiFloor === null ||
+                parsedCooldownSteps === null ||
                 parsedSoftFenceSec === null
               ) {
                 return
@@ -1168,6 +1217,7 @@ function SteeringSettingsPanel({
                   min_rssi_gain_db: parsedMinGain,
                   signal_win_rssi_threshold_dbm: parsedSignalWinMaxRssi,
                   target_rssi_floor_dbm: parsedRssiFloor,
+                  cooldown_steps_min: parsedCooldownSteps,
                   skip_mobile_clients: skipMobile,
                   soft_fence_enabled: softFenceEnabled,
                   soft_fence_sec: parsedSoftFenceSec,

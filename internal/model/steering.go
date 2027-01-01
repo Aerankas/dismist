@@ -90,7 +90,7 @@ func DefaultSteeringConfig() SteeringConfig {
 		MinRSSIGainDB:          6,
 		TargetRSSIFloorDBm:     -72,
 		HistoryDays:               30,
-		CooldownStepsMin:          []int{10, 30, 120, 360},
+		CooldownStepsMin:          []int{2, 30, 120, 360},
 		SkipMobileClients:         true,
 		SignalWinRSSIThresholdDBm: -67,
 		SoftFenceEnabled:          true,

@@ -41,6 +41,8 @@ const (
 	pendingMaxAge       = 15 * time.Minute
 	idleTalkerMaxMillis = 60_000
 	mobileRSSISpreadDB  = 20.0
+	mobileStepJumpDB    = 12.0
+	mobileMinJumps      = 3
 	mobileMinSamples    = 5
 )
 
@@ -54,26 +56,89 @@ func IsPrivateMAC(mac string) bool {
 	return err == nil && first[0]&0x02 != 0
 }
 
-// DetectMobileClient heuristically identifies phones, tablets, and laptops so
-// steering avoids interrupting devices that naturally move around the house.
-func DetectMobileClient(c ClientSnapshot, hist map[string]RSSIHistory) (bool, string) {
-	maxSpread := 0.0
-	bestSamples := 0
-	for _, h := range hist {
-		if h.Samples < mobileMinSamples {
+// DetectMobileClient heuristically identifies phones, tablets, laptops, and
+// roving devices so steering avoids interrupting clients that naturally move.
+// To avoid falsely flagging stationary devices that were relocated once (or
+// experienced a single transient blip), same-AP RSSI detection requires
+// repeated oscillation: >=20 dB total spread and >=3 consecutive jumps of
+// >=12 dB including at least one jump up and one jump down across 5+ sessions.
+func DetectMobileClient(c ClientSnapshot, sessions []SessionRSSI, historyDays int, now time.Time) (bool, string) {
+	cutoff := now.Add(-time.Duration(historyDays) * 24 * time.Hour)
+	filtered := map[string][]SessionRSSI{}
+	all := map[string][]SessionRSSI{}
+
+	for _, s := range sessions {
+		if s.APID == "" || s.ConnectedAt.IsZero() {
 			continue
 		}
-		spread := h.MaxRSSI - h.MinRSSI
-		if spread > maxSpread {
-			maxSpread = spread
-			bestSamples = h.Samples
+		if s.RSSI >= 0 || s.RSSI < -110 {
+			continue
+		}
+		end := s.DisconnectedAt
+		if end.IsZero() {
+			end = s.LastSeen
+		}
+		if end.IsZero() {
+			end = now
+		}
+		if end.Before(cutoff) {
+			continue
+		}
+		all[s.APID] = append(all[s.APID], s)
+		if end.Sub(s.ConnectedAt) >= 60*time.Second {
+			filtered[s.APID] = append(filtered[s.APID], s)
 		}
 	}
-	if maxSpread >= mobileRSSISpreadDB {
-		return true, fmt.Sprintf("same-AP RSSI swing %.0f dB across %d sessions", maxSpread, bestSamples)
+
+	bestSpread := 0.0
+	bestJumps := 0
+	bestSamples := 0
+	for apID, allVals := range all {
+		vals := allVals
+		if fv := filtered[apID]; len(fv) >= mobileMinSamples {
+			vals = fv
+		}
+		if len(vals) < mobileMinSamples {
+			continue
+		}
+		sort.Slice(vals, func(i, j int) bool {
+			return vals[i].ConnectedAt.Before(vals[j].ConnectedAt)
+		})
+		minRSSI := float64(vals[0].RSSI)
+		maxRSSI := minRSSI
+		upJumps := 0
+		downJumps := 0
+		for i := 1; i < len(vals); i++ {
+			curr := float64(vals[i].RSSI)
+			prev := float64(vals[i-1].RSSI)
+			if curr < minRSSI {
+				minRSSI = curr
+			}
+			if curr > maxRSSI {
+				maxRSSI = curr
+			}
+			delta := curr - prev
+			if delta >= mobileStepJumpDB {
+				upJumps++
+			} else if delta <= -mobileStepJumpDB {
+				downJumps++
+			}
+		}
+		spread := maxRSSI - minRSSI
+		totalJumps := upJumps + downJumps
+		if spread >= mobileRSSISpreadDB && upJumps >= 1 && downJumps >= 1 && totalJumps >= mobileMinJumps {
+			if spread > bestSpread || (spread == bestSpread && totalJumps > bestJumps) {
+				bestSpread = spread
+				bestJumps = totalJumps
+				bestSamples = len(vals)
+			}
+		}
 	}
-	if c.Band == "5" && IsPrivateMAC(c.MAC) && (c.Protocol == "" || c.Protocol == "ac" || c.Protocol == "ax" || c.Protocol == "be") {
-		return true, "5 GHz randomized (private) MAC"
+	if bestSpread >= mobileRSSISpreadDB {
+		return true, fmt.Sprintf("repeated same-AP RSSI swings (%.0f dB, %d jumps across %d sessions)", bestSpread, bestJumps, bestSamples)
+	}
+	if IsPrivateMAC(c.MAC) && ((c.Band == "5" && c.Protocol == "") || c.Protocol == "ac" || c.Protocol == "ax" || c.Protocol == "be") {
+		return true, fmt.Sprintf("%s GHz randomized (private) MAC", c.Band)
 	}
 	return false, ""
 }
@@ -658,13 +723,14 @@ func evaluate(
 		hasExplicitAffinity := prefRef != "" && (policy == model.SteeringPolicyPrefer || policy == model.SteeringPolicyPreferIfStronger)
 
 		if cfg.SkipMobileClients && !hasExplicitAffinity {
-			if isMobile, mobileDetail := DetectMobileClient(c, hist); isMobile {
+			if isMobile, mobileDetail := DetectMobileClient(c, snap.Sessions[mac], cfg.HistoryDays, now); isMobile {
 				suppress("mobile_client", mobileDetail)
 				continue
 			}
 		}
 
-		if int(c.ConnectedSeconds) < cfg.ClientMinDwellSec {
+		retryingOnSameAP := hasBackoff && backoff.Attempts >= 1 && backoff.FromAP == c.APID
+		if !retryingOnSameAP && int(c.ConnectedSeconds) < cfg.ClientMinDwellSec {
 			suppress("client_dwell", fmt.Sprintf("connected %ds < %ds", c.ConnectedSeconds, cfg.ClientMinDwellSec))
 			continue
 		}

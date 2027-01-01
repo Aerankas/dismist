@@ -166,6 +166,7 @@ describe('SteeringSection', () => {
   it('shows schedule status, empty cooldown state, saves client affinities, and validates settings', async () => {
     let savedMoves = 0
     let savedDwell = 0
+    let savedCooldownSteps: number[] = []
     let savedSkipMobile = true
     let savedAffinity: Record<string, unknown> | null = null
     let exemptedMeta: Record<string, unknown> | null = null
@@ -198,14 +199,21 @@ describe('SteeringSection', () => {
       ...defaultAuxHandlers(),
       http.get('/api/sites/site-1/steering', () => HttpResponse.json(autoView)),
       http.put('/api/sites/site-1/steering', async ({ request }) => {
-        const body = (await request.json()) as { max_moves_per_run: number; client_min_dwell_sec: number; skip_mobile_clients: boolean }
+        const body = (await request.json()) as {
+          max_moves_per_run: number
+          client_min_dwell_sec: number
+          cooldown_steps_min: number[]
+          skip_mobile_clients: boolean
+        }
         savedMoves = body.max_moves_per_run
         savedDwell = body.client_min_dwell_sec
+        savedCooldownSteps = body.cooldown_steps_min
         savedSkipMobile = body.skip_mobile_clients
         return HttpResponse.json({
           ...autoView.config,
           max_moves_per_run: body.max_moves_per_run,
           client_min_dwell_sec: body.client_min_dwell_sec,
+          cooldown_steps_min: body.cooldown_steps_min,
           skip_mobile_clients: body.skip_mobile_clients,
           updated_at: '2026-12-30T20:05:00Z',
         })
@@ -262,7 +270,9 @@ describe('SteeringSection', () => {
     expect(screen.getByRole('button', { name: 'About skip mobile clients' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'About Signal win max RSSI (dBm)' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'About soft-fence sticky clients' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'About Cooldown steps (min)' })).toBeInTheDocument()
     expect(screen.getByLabelText('Signal win max RSSI (dBm)')).toHaveValue(-67)
+    expect(screen.getByLabelText('Cooldown steps (min)')).toHaveValue('10, 30, 120, 360')
     expect(screen.getByRole('checkbox', { name: /Soft-fence sticky clients/i })).toBeChecked()
     expect(screen.getByLabelText('Fence duration (s)')).toHaveValue(45)
 
@@ -273,6 +283,7 @@ describe('SteeringSection', () => {
 
     const maxMovesInput = screen.getByLabelText('Max moves per run')
     const dwellInput = screen.getByLabelText('Client min dwell (s)')
+    const cooldownInput = screen.getByLabelText('Cooldown steps (min)')
     const saveBtn = screen.getByRole('button', { name: 'Save steering settings' })
 
     await user.clear(maxMovesInput)
@@ -282,11 +293,19 @@ describe('SteeringSection', () => {
     await user.type(maxMovesInput, '4')
     await user.clear(dwellInput)
     await user.type(dwellInput, '120')
+    await user.clear(cooldownInput)
+    await user.type(cooldownInput, '0, 30')
+    expect(saveBtn).toBeDisabled()
+    expect(screen.getByText(/Cooldown steps \(min\) must be 1–10 comma-separated/)).toBeInTheDocument()
+
+    await user.clear(cooldownInput)
+    await user.type(cooldownInput, '2, 30, 120, 360')
     expect(saveBtn).toBeEnabled()
     await user.click(saveBtn)
     await waitFor(() => {
       expect(savedMoves).toBe(4)
       expect(savedDwell).toBe(120)
+      expect(savedCooldownSteps).toEqual([2, 30, 120, 360])
       expect(savedSkipMobile).toBe(false)
     })
     expect(screen.getByLabelText('Max moves per run')).toBeVisible()
